@@ -138,7 +138,7 @@ static const Tile tiles[] = {
 #define TILE_H ((BOT_H - GRID_TOP - TILE_GAP * 5) / 4)
 
 static int pressed_tile = -1;
-static char toast[128];
+static char toast[160];
 static u64 toast_until = 0;
 
 static void tile_rect(int i, int *x, int *y)

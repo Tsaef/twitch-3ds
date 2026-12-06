@@ -36,6 +36,12 @@ static u64 modes_next_refresh = 0;
 static char message[160];
 static bool just_logged_in = false;
 
+// Résultats de recherche de catégorie
+#define CAT_MAX 5
+static char cat_ids[CAT_MAX][32], cat_names[CAT_MAX][96];
+static int cat_count = 0;
+static bool cat_ready = false;
+
 // Action demandée par l'interface (une à la fois)
 static volatile int pending = -1;
 static char arg[3][160];
@@ -380,36 +386,62 @@ static void run_action(int a)
 			report_error("Sondage", &r);
 		http_free(&r);
 		return;
-	case ACT_EDIT_INFO: {
-		char game_id[32] = "";
-		if (arg[1][0]) {
-			char enc[256];
-			url_encode(arg[1], enc, sizeof enc);
-			snprintf(path, sizeof path, "/search/categories?query=%s&first=1", enc);
-			helix("GET", path, NULL, &r);
-			char name[96] = "";
-			if (r.status == 200 && json_str(r.body, "id", game_id, sizeof game_id))
-				json_str(r.body, "name", name, sizeof name);
-			http_free(&r);
-			if (!game_id[0]) {
-				set_message("Catégorie « %s » introuvable", arg[1]);
-				return;
+	case ACT_SEARCH_CATEGORY: {
+		// Jusqu'à 5 catégories : l'utilisateur choisit sur l'écran du bas.
+		char enc[256];
+		url_encode(arg[0], enc, sizeof enc);
+		snprintf(path, sizeof path, "/search/categories?query=%s&first=%d", enc, CAT_MAX);
+		helix("GET", path, NULL, &r);
+		int n = 0;
+		char ids[CAT_MAX][32], names[CAT_MAX][96];
+		if (r.status == 200) {
+			// Chaque catégorie est un objet {...} sans imbrication dans "data":[...]
+			const char *p = strstr(r.body, "\"data\"");
+			while (p && n < CAT_MAX && (p = strchr(p, '{'))) {
+				const char *end = strchr(p, '}');
+				if (!end)
+					break;
+				char obj[512];
+				size_t len = end - p + 1 < sizeof obj ? (size_t)(end - p + 1) : sizeof obj - 1;
+				memcpy(obj, p, len);
+				obj[len] = 0;
+				if (json_str(obj, "id", ids[n], sizeof ids[n]) && json_str(obj, "name", names[n], sizeof names[n]))
+					n++;
+				p = end + 1;
 			}
-			snprintf(arg[1], sizeof arg[1], "%s", name);
+		} else {
+			report_error("Recherche de catégorie", &r);
 		}
+		http_free(&r);
+		if (r.status == 200 && n == 0)
+			set_message("Aucune catégorie pour « %s »", arg[0]);
+		LightLock_Lock(&lock);
+		memcpy(cat_ids, ids, sizeof ids);
+		memcpy(cat_names, names, sizeof names);
+		cat_count = n;
+		cat_ready = n > 0;
+		LightLock_Unlock(&lock);
+		return;
+	}
+	case ACT_EDIT_INFO: {
+		// arg1 = titre (vide = inchangé), arg2 = id de catégorie, arg3 = nom de la catégorie
 		json_escape(arg[0], e1, sizeof e1);
 		int n = snprintf(body, sizeof body, "{");
 		if (arg[0][0])
-			n += snprintf(body + n, sizeof body - n, "\"title\":\"%s\"%s", e1, game_id[0] ? "," : "");
-		if (game_id[0])
-			n += snprintf(body + n, sizeof body - n, "\"game_id\":\"%s\"", game_id);
+			n += snprintf(body + n, sizeof body - n, "\"title\":\"%s\"%s", e1, arg[1][0] ? "," : "");
+		if (arg[1][0])
+			n += snprintf(body + n, sizeof body - n, "\"game_id\":\"%s\"", arg[1]);
 		snprintf(body + n, sizeof body - n, "}");
 		snprintf(path, sizeof path, "/channels?broadcaster_id=%s", id);
 		helix("PATCH", path, body, &r);
-		if (r.status == 204)
-			set_message(game_id[0] ? "Infos mises à jour (%s)" : "Titre mis à jour", arg[1]);
-		else
+		if (r.status == 204) {
+			if (arg[1][0])
+				set_message("Catégorie : %s%s", arg[2], arg[0][0] ? " (titre mis à jour)" : "");
+			else
+				set_message("Titre mis à jour");
+		} else {
 			report_error("Infos du stream", &r);
+		}
 		http_free(&r);
 		return;
 	}
@@ -576,4 +608,18 @@ bool twitch_take_just_logged_in(void)
 	just_logged_in = false;
 	LightLock_Unlock(&lock);
 	return v;
+}
+
+int twitch_take_categories(char ids[][32], char names[][96], int max)
+{
+	LightLock_Lock(&lock);
+	int n = 0;
+	if (cat_ready) {
+		n = cat_count < max ? cat_count : max;
+		memcpy(ids, cat_ids, sizeof cat_ids[0] * n);
+		memcpy(names, cat_names, sizeof cat_names[0] * n);
+		cat_ready = false;
+	}
+	LightLock_Unlock(&lock);
+	return n;
 }

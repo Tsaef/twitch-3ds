@@ -329,6 +329,50 @@ static void on_mod_button(int i)
 	}
 }
 
+// --- Choix de la catégorie (résultats de recherche) ---
+#define CAT_MAX 5
+static struct {
+	int count;  // 0 = panneau fermé
+	char ids[CAT_MAX][32], names[CAT_MAX][96];
+	char title[160];  // nouveau titre à envoyer avec la catégorie (vide = inchangé)
+} cat;
+static int pressed_cat = -1;
+#define CAT_TOP 48
+#define CAT_ROW 32
+
+static int cat_row_at(int px, int py)
+{
+	(void)px;
+	for (int i = 0; i < cat.count; i++) {
+		int y = CAT_TOP + i * (CAT_ROW + 4);
+		if (py >= y && py < y + CAT_ROW)
+			return i;
+	}
+	return -1;
+}
+
+static void draw_cat_panel(void)
+{
+	C2D_DrawRectSolid(0, 22, 0.05f, 320, 218, COL_BG);
+	draw_text("Choisis la catégorie", 6, 26, 0.55f, COL_TEXT);
+	for (int i = 0; i < cat.count; i++) {
+		int y = CAT_TOP + i * (CAT_ROW + 4);
+		C2D_DrawRectSolid(5, y, 0.1f, 310, CAT_ROW, i == pressed_cat ? COL_TEXT : COL_PURPLE);
+		draw_text(cat.names[i], 12, y + 8, 0.5f, i == pressed_cat ? COL_BG : COL_TEXT);
+	}
+	draw_centered("B : annuler", 160, 240 - 15, 0.42f, COL_DIM);
+}
+
+static void on_cat_row(int i)
+{
+	if (twitch_action(ACT_EDIT_INFO, cat.title, cat.ids[i], cat.names[i])) {
+		show_toast("Envoi...");
+		cat.count = 0;
+	} else {
+		show_toast("Patiente, une action est en cours...");
+	}
+}
+
 static void draw_bottom(void)
 {
 	C2D_DrawRectSolid(0, 0, 0, BOT_W, GRID_TOP, COL_HEADER);
@@ -345,9 +389,12 @@ static void draw_bottom(void)
 	draw_text(who, BOT_W - 6 - text_w(who, 0.42f), 6, 0.42f, COL_DIM);
 	ChatModes modes = twitch_modes();
 
+	bool panel = mod.open || cat.count > 0;
 	if (mod.open)
 		draw_mod_panel(pressed_mod);
-	for (int i = 0; i < TILE_COUNT && !mod.open; i++) {
+	else if (cat.count > 0)
+		draw_cat_panel();
+	for (int i = 0; i < TILE_COUNT && !panel; i++) {
 		int x, y;
 		tile_rect(i, &x, &y);
 		u32 c = tiles[i].color;
@@ -431,9 +478,16 @@ static void on_tile(int i)
 	case ACT_EDIT_INFO:
 		if (!ask_text("Nouveau titre (vide = inchangé)", NULL, a1, 140, true))
 			return;
-		if (!ask_text("Catégorie (vide = inchangée)", NULL, a2, 100, true))
+		if (!ask_text("Catégorie à chercher (vide = inchangée)", NULL, a2, 100, true))
 			return;
-		if (!a1[0] && !a2[0])
+		if (a2[0]) {
+			// On cherche d'abord ; le titre partira avec la catégorie choisie.
+			snprintf(cat.title, sizeof cat.title, "%s", a1);
+			if (twitch_action(ACT_SEARCH_CATEGORY, a2, NULL, NULL))
+				show_toast("Recherche de la catégorie...");
+			return;
+		}
+		if (!a1[0])
 			return;
 		break;
 	case ACT_POLL:
@@ -557,7 +611,9 @@ int main(void)
 				open_mod_panel();
 		}
 		if (down & KEY_B) {
-			if (mod.open)
+			if (cat.count > 0)
+				cat.count = 0;
+			else if (mod.open)
 				mod.open = false;
 			else
 				sel = 0;
@@ -570,7 +626,12 @@ int main(void)
 			hidTouchRead(&tp);
 			last_x = tp.px;
 			last_y = tp.py;
-			if (mod.open) {
+			if (cat.count > 0 && !mod.open) {
+				if (down & KEY_TOUCH)
+					pressed_cat = cat_row_at(tp.px, tp.py);
+				else if (pressed_cat >= 0 && cat_row_at(tp.px, tp.py) != pressed_cat)
+					pressed_cat = -1;
+			} else if (mod.open) {
 				if (down & KEY_TOUCH)
 					pressed_mod = mod_button_at(tp.px, tp.py);
 				else if (pressed_mod >= 0 && mod_button_at(tp.px, tp.py) != pressed_mod)
@@ -586,6 +647,11 @@ int main(void)
 				on_tile(pressed_tile);
 			pressed_tile = -1;
 		}
+		if ((up & KEY_TOUCH) && pressed_cat >= 0) {
+			if (cat.count > 0 && cat_row_at(last_x, last_y) == pressed_cat)
+				on_cat_row(pressed_cat);
+			pressed_cat = -1;
+		}
 		if ((up & KEY_TOUCH) && pressed_mod >= 0) {
 			if (mod.open && mod_button_at(last_x, last_y) == pressed_mod)
 				on_mod_button(pressed_mod);
@@ -597,6 +663,11 @@ int main(void)
 		char msg[160];
 		if (twitch_take_message(msg, sizeof msg))
 			show_toast(msg);
+		int nc = twitch_take_categories(cat.ids, cat.names, CAT_MAX);
+		if (nc > 0) {
+			cat.count = nc;
+			mod.open = false;
+		}
 		if (twitch_take_just_logged_in() && net_ok) {
 			// Première connexion sans chaîne choisie : on affiche son propre chat.
 			char login[64];

@@ -8,7 +8,7 @@
 typedef enum { TW_LOGGED_OUT, TW_CHECKING, TW_WAIT_CODE, TW_LOGGED_IN } TwitchState;
 
 typedef enum {
-	ACT_EDIT_INFO,   // arg1 = titre (vide = inchangé), arg2 = catégorie (vide = inchangée)
+	ACT_EDIT_INFO,   // arg1 = titre (vide = inchangé), arg2 = id de catégorie (vide = inchangée), arg3 = son nom
 	ACT_EMOTE,       // bascule
 	ACT_FOLLOWERS,   // bascule
 	ACT_POLL,        // arg1 = question, arg2 = choix 1, arg3 = choix 2
@@ -26,7 +26,8 @@ typedef enum {
 	ACT_MOD_DELETE = 100,
 	ACT_MOD_TIMEOUT,
 	ACT_MOD_BAN,
-	ACT_MOD_UNBAN
+	ACT_MOD_UNBAN,
+	ACT_SEARCH_CATEGORY = 200  // arg1 = recherche ; résultats via twitch_take_categories
 } TwitchAction;
 
 typedef struct {
@@ -49,3 +50,5 @@ bool twitch_action(TwitchAction a, const char *arg1, const char *arg2, const cha
 bool twitch_take_message(char *out, int outsz);
 // true une fois après une connexion réussie (pour basculer le chat sur sa chaîne).
 bool twitch_take_just_logged_in(void);
+// Résultats d'une recherche de catégorie (une fois) : nombre de résultats (0 = rien de neuf).
+int twitch_take_categories(char ids[][32], char names[][96], int max);

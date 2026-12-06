@@ -17,6 +17,7 @@
 #include "chat.h"
 #include "config.h"
 #include "irc.h"
+#include "twitch.h"
 
 #define SOC_BUFFER_SIZE 0x100000
 
@@ -35,6 +36,9 @@
 #define COL_LIVE      RGBA(0xEB, 0x04, 0x00, 0xFF)
 
 static C2D_TextBuf textbuf;
+// Profondeur du texte : citro2d trie par profondeur, le texte d'un bandeau doit
+// passer devant son fond.
+static float text_z = 0.5f;
 static int scroll = 0;  // lignes remontées depuis le bas du chat
 
 // --- Texte ---------------------------------------------------------------------
@@ -46,7 +50,7 @@ static float draw_text(const char *s, float x, float y, float scale, u32 color)
 	C2D_Text t;
 	C2D_TextParse(&t, textbuf, s);
 	C2D_TextOptimize(&t);
-	C2D_DrawText(&t, C2D_WithColor, x, y, 0.5f, scale, scale, color);
+	C2D_DrawText(&t, C2D_WithColor, x, y, text_z, scale, scale, color);
 	float w;
 	C2D_TextGetDimensions(&t, scale, scale, &w, NULL);
 	return w;
@@ -95,7 +99,9 @@ static void draw_top(void)
 	}
 	if (scroll > 0) {
 		C2D_DrawRectSolid(120, TOP_H - 18, 0.6f, 160, 16, COL_PURPLE);
+		text_z = 0.7f;
 		draw_centered("Plus de messages en bas", 200, TOP_H - 17, 0.45f, COL_TEXT);
+		text_z = 0.5f;
 	}
 }
 
@@ -155,14 +161,24 @@ static int tile_at(int px, int py)
 static void show_toast(const char *msg)
 {
 	snprintf(toast, sizeof toast, "%s", msg);
-	toast_until = osGetTime() + 2500;
+	toast_until = osGetTime() + 3500;
 }
 
 static void draw_bottom(void)
 {
 	C2D_DrawRectSolid(0, 0, 0, BOT_W, GRID_TOP, COL_HEADER);
 	draw_text("ACTIONS RAPIDES", 6, 4, 0.5f, COL_TEXT);
-	draw_text("non connecté", BOT_W - 6 - text_w("non connecté", 0.42f), 6, 0.42f, COL_DIM);
+	char who[80];
+	TwitchState ts = twitch_state();
+	if (ts == TW_LOGGED_IN) {
+		char login[64];
+		twitch_login_name(login, sizeof login);
+		snprintf(who, sizeof who, "%s%s", twitch_busy() ? "... " : "", login);
+	} else {
+		snprintf(who, sizeof who, "%s", ts == TW_CHECKING ? "vérification..." : "non connecté");
+	}
+	draw_text(who, BOT_W - 6 - text_w(who, 0.42f), 6, 0.42f, COL_DIM);
+	ChatModes modes = twitch_modes();
 
 	for (int i = 0; i < TILE_COUNT; i++) {
 		int x, y;
@@ -170,10 +186,21 @@ static void draw_bottom(void)
 		u32 c = tiles[i].color;
 		if (i == pressed_tile)
 			c = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
+		if (ts != TW_LOGGED_IN && i != ACT_LOGIN)
+			c = (c & 0x00FFFFFF) | 0x80000000;  // grisé tant qu'on n'est pas connecté
 		C2D_DrawRectSolid(x, y, 0.1f, TILE_W, TILE_H, c);
+		// Pastille « ON » pour les modes actifs
+		bool on = modes.known && ((i == ACT_EMOTE && modes.emote) || (i == ACT_FOLLOWERS && modes.followers) ||
+		                          (i == ACT_SUBS && modes.subs) || (i == ACT_SLOW && modes.slow) ||
+		                          (i == ACT_SHIELD && modes.shield));
+		if (on) {
+			C2D_DrawRectSolid(x + TILE_W - 22, y + 2, 0.2f, 20, 10, COL_TEXT);
+			draw_text("ON", x + TILE_W - 19, y + 1, 0.35f, COL_BG);
+		}
 		// Étiquette centrée sur deux lignes
 		char buf[64];
-		snprintf(buf, sizeof buf, "%s", tiles[i].label);
+		snprintf(buf, sizeof buf, "%s",
+		         i == ACT_LOGIN && ts == TW_LOGGED_IN ? "Se\ndéconnecter" : tiles[i].label);
 		char *second = strchr(buf, '\n');
 		u32 tc = i == pressed_tile ? COL_BG : COL_TEXT;
 		float cx = x + TILE_W / 2.0f;
@@ -186,17 +213,77 @@ static void draw_bottom(void)
 		}
 	}
 
+	if (ts == TW_WAIT_CODE) {
+		char code[32];
+		twitch_user_code(code, sizeof code);
+		C2D_DrawRectSolid(0, GRID_TOP, 0.7f, BOT_W, BOT_H - GRID_TOP, C2D_Color32(0x18, 0x18, 0x1B, 0xF0));
+		text_z = 0.75f;
+		draw_centered("Connexion à Twitch", BOT_W / 2.0f, GRID_TOP + 14, 0.6f, COL_TEXT);
+		draw_centered("Sur ton téléphone ou ton PC, va sur", BOT_W / 2.0f, GRID_TOP + 48, 0.45f, COL_DIM);
+		draw_centered("twitch.tv/activate", BOT_W / 2.0f, GRID_TOP + 64, 0.6f, COL_PURPLE);
+		draw_centered("et saisis le code :", BOT_W / 2.0f, GRID_TOP + 92, 0.45f, COL_DIM);
+		draw_centered(code, BOT_W / 2.0f, GRID_TOP + 112, 1.0f, COL_TEXT);
+		draw_centered("La 3DS attend ta validation...", BOT_W / 2.0f, GRID_TOP + 170, 0.42f, COL_DIM);
+		text_z = 0.5f;
+	}
+
 	if (osGetTime() < toast_until) {
 		C2D_DrawRectSolid(10, BOT_H - 34, 0.8f, BOT_W - 20, 28, C2D_Color32(0, 0, 0, 0xE0));
+		text_z = 0.9f;
 		draw_centered(toast, BOT_W / 2.0f, BOT_H - 28, 0.45f, COL_TEXT);
+		text_z = 0.5f;
 	}
+}
+
+static bool ask_text(const char *hint, const char *initial, char *out, int outsz, bool optional)
+{
+	SwkbdState kb;
+	swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, outsz - 1);
+	swkbdSetHintText(&kb, hint);
+	if (initial)
+		swkbdSetInitialText(&kb, initial);
+	if (!optional)
+		swkbdSetValidation(&kb, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+	return swkbdInputText(&kb, out, outsz) == SWKBD_BUTTON_CONFIRM;
 }
 
 static void on_tile(int i)
 {
-	char msg[128];
-	snprintf(msg, sizeof msg, "%s : connexion Twitch bientôt disponible", tiles[i].todo);
-	show_toast(msg);
+	TwitchState ts = twitch_state();
+	if (i != ACT_LOGIN && ts != TW_LOGGED_IN) {
+		show_toast(ts == TW_WAIT_CODE ? "Saisis d'abord le code sur twitch.tv/activate"
+		                              : "Connecte-toi d'abord (tuile « Connexion Twitch »)");
+		return;
+	}
+	if (twitch_busy()) {
+		show_toast("Patiente, une action est en cours...");
+		return;
+	}
+	char a1[160] = "", a2[160] = "", a3[160] = "";
+	switch (i) {
+	case ACT_EDIT_INFO:
+		if (!ask_text("Nouveau titre (vide = inchangé)", NULL, a1, 140, true))
+			return;
+		if (!ask_text("Catégorie (vide = inchangée)", NULL, a2, 100, true))
+			return;
+		if (!a1[0] && !a2[0])
+			return;
+		break;
+	case ACT_POLL:
+		if (!ask_text("Question du sondage", NULL, a1, 60, false) ||
+		    !ask_text("Choix 1", "Oui", a2, 25, false) || !ask_text("Choix 2", "Non", a3, 25, false))
+			return;
+		break;
+	case ACT_RAID:
+		if (!ask_text("Chaîne à raider", NULL, a1, 40, false))
+			return;
+		break;
+	default:
+		break;
+	}
+	if (twitch_action((TwitchAction)i, a1, a2, a3))
+		show_toast(i == ACT_LOGIN ? (ts == TW_LOGGED_IN ? "Déconnexion..." : "Demande du code...")
+		                          : "Envoi...");
 }
 
 // --- Choix de la chaîne ---------------------------------------------------------------
@@ -254,7 +341,9 @@ int main(void)
 
 	chat_init();
 	config_load();
-	if (!g_config.channel[0])
+	if (net_ok)
+		twitch_init();
+	if (!g_config.channel[0] && !g_config.access_token[0])
 		ask_channel();
 	if (net_ok)
 		irc_start(g_config.channel);
@@ -306,6 +395,19 @@ int main(void)
 
 		if (net_ok)
 			irc_poll();
+		char msg[160];
+		if (twitch_take_message(msg, sizeof msg))
+			show_toast(msg);
+		if (twitch_take_just_logged_in() && net_ok) {
+			// Première connexion sans chaîne choisie : on affiche son propre chat.
+			char login[64];
+			twitch_login_name(login, sizeof login);
+			if (!g_config.channel[0] || strcmp(g_config.channel, login)) {
+				snprintf(g_config.channel, sizeof g_config.channel, "%s", login);
+				config_save();
+				irc_start(g_config.channel);
+			}
+		}
 
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		C2D_TextBufClear(textbuf);
@@ -319,8 +421,10 @@ int main(void)
 	}
 
 	irc_stop();
-	if (net_ok)
+	if (net_ok) {
+		twitch_exit();
 		socExit();
+	}
 	C2D_TextBufDelete(textbuf);
 	C2D_Fini();
 	C3D_Fini();

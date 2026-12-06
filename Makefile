@@ -25,10 +25,11 @@ ARCH     := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS   := -g -Wall -O2 -std=gnu11 -mword-relocations -ffunction-sections $(ARCH) \
             -D__3DS__ -DBUILD_ID=\"$(BUILD_ID)\" -I$(PORTLIBS)/include -I$(LIBCTRU)/include
 LDFLAGS  := -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(BUILD)/$(TARGET).map
-LIBS     := -L$(PORTLIBS)/lib -lcitro2d -lcitro3d -L$(LIBCTRU)/lib -lctru -lm
+LIBS     := -L$(PORTLIBS)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lcitro2d -lcitro3d \
+            -L$(LIBCTRU)/lib -lctru -lm
 
 CFILES   := $(wildcard $(SOURCES)/*.c)
-OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(notdir $(CFILES)))
+OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(notdir $(CFILES))) $(BUILD)/cacert.o
 HEADERS  := $(wildcard $(SOURCES)/*.h)
 vpath %.c $(SOURCES)
 
@@ -41,6 +42,15 @@ $(BUILD):
 
 $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Certificats racine pour HTTPS (liste de Mozilla publiée par curl.se), embarqués
+# dans l'exécutable : symboles cacert_pem / cacert_pem_size.
+data/cacert.pem:
+	@mkdir -p data
+	curl -fsSL -o $@ https://curl.se/ca/cacert.pem
+
+$(BUILD)/cacert.o: data/cacert.pem | $(BUILD)
+	$(TOOLS)/bin2s -a 4 $< | $(AS) -o $@
 
 $(BUILD)/$(TARGET).elf: $(OBJS)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@

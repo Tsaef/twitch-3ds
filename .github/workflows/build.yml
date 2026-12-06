@@ -12,13 +12,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Dépendances (curl, mbedTLS)
+        run: |
+          ls /opt/devkitpro/portlibs/3ds/lib | grep -E "curl|mbed" || true
+          if [ ! -f /opt/devkitpro/portlibs/3ds/lib/libcurl.a ]; then
+            for i in 1 2 3; do dkp-pacman -Sy --needed --noconfirm 3ds-curl 3ds-mbedtls && break; sleep 10; done
+          fi
+          apt-get update -qq && apt-get install -y -qq unzip curl >/dev/null || true
+
       - name: Build .3dsx
         run: make -j"$(nproc)"
 
       # .cia (installable avec FBI) : makerom n'est pas dans l'image devkitARM.
       - name: Build .cia
         run: |
-          apt-get update -qq && apt-get install -y -qq unzip curl >/dev/null || true
           curl -fsSL -o /tmp/makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
           unzip -o -q /tmp/makerom.zip -d /tmp/makerom && chmod +x /tmp/makerom/makerom
           PATH="/tmp/makerom:$PATH" make cia

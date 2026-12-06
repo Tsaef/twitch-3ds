@@ -14,6 +14,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "chat.h"
 #include "config.h"
@@ -537,6 +542,36 @@ static bool ask_channel(void)
 	return n > 0;
 }
 
+// --- Journal réseau -------------------------------------------------------------------
+
+// Demande « mkxp3ds? » (même protocole que l'outil de mkxp-z-3ds) en diffusion sur le port UDP 17492 ; le script de test
+// répond, ce qui donne l'adresse du PC. ~1,5 s au plus si personne ne répond.
+static void find_log_host(void)
+{
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0)
+		return;
+	int yes = 1;
+	setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes);
+	struct sockaddr_in bc = { 0 };
+	bc.sin_family = AF_INET;
+	bc.sin_port = htons(17492);
+	bc.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+	for (int i = 0; i < 6 && !__3dslink_host.s_addr; i++) {
+		sendto(fd, "mkxp3ds?", 8, 0, (struct sockaddr *)&bc, sizeof bc);
+		struct pollfd pfd = { fd, POLLIN, 0 };
+		if (poll(&pfd, 1, 250) > 0) {
+			char buf[16];
+			struct sockaddr_in from;
+			socklen_t len = sizeof from;
+			int n = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &len);
+			if (n >= 8 && !memcmp(buf, "mkxp3ds!", 8))
+				__3dslink_host = from.sin_addr;
+		}
+	}
+	close(fd);
+}
+
 // --- Programme principal -------------------------------------------------------------
 
 int main(void)
@@ -555,7 +590,10 @@ int main(void)
 
 	u32 *soc_buf = memalign(0x1000, SOC_BUFFER_SIZE);
 	bool net_ok = soc_buf && R_SUCCEEDED(socInit(soc_buf, SOC_BUFFER_SIZE));
-	// Lancé par 3dslink (tools/3ds-test.py) : stdout/stderr envoyés au PC.
+	// Journal vers le PC (tools/3ds-test.py) : adresse donnée par 3dslink (.3dsx),
+	// ou trouvée par diffusion UDP (.cia lancé depuis le menu HOME).
+	if (net_ok && !__3dslink_host.s_addr)
+		find_log_host();
 	if (net_ok && __3dslink_host.s_addr)
 		link3dsConnectToHost(true, true);
 	printf("Twitch 3DS %s\n", BUILD_ID);

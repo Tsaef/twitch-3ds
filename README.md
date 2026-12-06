@@ -37,5 +37,11 @@ Image Docker `devkitpro/devkitarm` : `make` (→ `twitch-3ds.3dsx`), `make cia`
 
 ## Test sur console
 
-`tools/3ds-test.py` télécharge le dernier build de la CI et l'envoie à la 3DS
-(Homebrew Launcher, touche Y) ; le journal de l'appli s'affiche sur le PC.
+`tools/3ds-test.py` télécharge le dernier build de la CI et l'envoie à la 3DS ;
+le journal de l'appli s'affiche sur le PC.
+
+- `.3dsx` : Homebrew Launcher ouvert (touche Y), puis
+  `py tools\3ds-test.py --ip <IP de la 3DS>`
+- `.cia` : FBI ouvert sur « Remote Install > Receive URLs over the network », puis
+  `py tools\3ds-test.py --cia --ip <IP de la 3DS>` ; une fois installé, lancer
+  « Twitch 3DS » depuis le menu HOME (le journal arrive tout seul sur le PC).

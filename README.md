@@ -1,0 +1,38 @@
+# Twitch 3DS
+
+Gestionnaire de stream Twitch pour (New) Nintendo 3DS :
+
+- **écran du haut** : le chat de la chaîne en direct (pseudos en couleur, badges,
+  abonnements/raids, messages supprimés par les modérateurs) ;
+- **écran du bas** : les actions rapides du gestionnaire de stream de l'appli
+  mobile Twitch (infos du stream, modes du chat, sondage, raid, mode bouclier,
+  marqueur, clip, pub).
+
+## Commandes
+
+| Touche | Action |
+| --- | --- |
+| Croix / stick haut-bas | faire défiler le chat |
+| R | revenir en bas du chat |
+| SELECT | changer de chaîne |
+| START | quitter |
+
+La chaîne est gardée dans `sd:/3ds/twitch-3ds/config.ini`.
+
+## Feuille de route
+
+1. Lecture du chat (anonyme, sans compte) + grille d'actions — **en cours**
+2. Connexion au compte Twitch (code à saisir sur twitch.tv/activate) et HTTPS (mbedTLS)
+3. Actions rapides branchées sur l'API Twitch (Helix)
+4. Écrire dans le chat, état du live (spectateurs, durée)
+5. Retour vidéo du stream (décodeur H.264 matériel de la New 3DS) — exploratoire
+
+## Compilation
+
+Image Docker `devkitpro/devkitarm` : `make` (→ `twitch-3ds.3dsx`), `make cia`
+(→ `twitch-3ds.cia`, nécessite `makerom`). La CI GitHub produit les deux.
+
+## Test sur console
+
+`tools/3ds-test.py` télécharge le dernier build de la CI et l'envoie à la 3DS
+(Homebrew Launcher, touche Y) ; le journal de l'appli s'affiche sur le PC.

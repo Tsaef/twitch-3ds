@@ -1,0 +1,32 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build .3dsx
+        run: make -j"$(nproc)"
+
+      # .cia (installable avec FBI) : makerom n'est pas dans l'image devkitARM.
+      - name: Build .cia
+        run: |
+          apt-get update -qq && apt-get install -y -qq unzip curl >/dev/null || true
+          curl -fsSL -o /tmp/makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
+          unzip -o -q /tmp/makerom.zip -d /tmp/makerom && chmod +x /tmp/makerom/makerom
+          PATH="/tmp/makerom:$PATH" make cia
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: twitch-3ds
+          path: |
+            twitch-3ds.3dsx
+            twitch-3ds.cia

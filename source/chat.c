@@ -9,10 +9,12 @@
 static ChatLine lines[MAX_LINES];
 static int first = 0, count = 0;
 static u32 next_msg_id = 1;
+static int last_head = -1;  // index absolu (non circulaire) de la 1re ligne du dernier message
 
 void chat_init(void)
 {
 	first = count = 0;
+	last_head = -1;
 }
 
 int chat_count(void) { return count; }
@@ -87,6 +89,7 @@ void chat_add(const char *user, const char *badge, u32 badge_color, const char *
 {
 	u32 id = next_msg_id++;
 	ChatLine *l = push_line();
+	last_head = (int)id;
 	snprintf(l->badge, sizeof l->badge, "%s", badge ? badge : "");
 	l->badge_color = badge_color;
 	snprintf(l->name, sizeof l->name, "%s", name ? name : "");
@@ -147,6 +150,38 @@ void chat_add(const char *user, const char *badge, u32 badge_color, const char *
 	}
 }
 
+void chat_set_ids(const char *tw_id, const char *user_id)
+{
+	for (int i = count - 1; i >= 0; i--) {
+		ChatLine *l = &lines[(first + i) % MAX_LINES];
+		if (l->msg_id != (u32)last_head)
+			break;
+		snprintf(l->tw_id, sizeof l->tw_id, "%s", tw_id ? tw_id : "");
+		snprintf(l->user_id, sizeof l->user_id, "%s", user_id ? user_id : "");
+	}
+}
+
+static void mark_deleted(ChatLine *l)
+{
+	l->deleted = true;
+	if (l->name[0])
+		snprintf(l->text, sizeof l->text, "<message supprimé>");
+	else
+		l->text[0] = 0;
+	l->text_color = C2D_Color32(0x80, 0x80, 0x80, 0xFF);
+}
+
+void chat_delete_msg(const char *tw_id)
+{
+	if (!tw_id || !tw_id[0])
+		return;
+	for (int i = 0; i < count; i++) {
+		ChatLine *l = &lines[(first + i) % MAX_LINES];
+		if (!strcmp(l->tw_id, tw_id))
+			mark_deleted(l);
+	}
+}
+
 void chat_system(const char *text, u32 color)
 {
 	chat_add("", "", 0, "", 0, text, color);
@@ -156,14 +191,8 @@ void chat_clear_user(const char *user)
 {
 	for (int i = 0; i < count; i++) {
 		ChatLine *l = &lines[(first + i) % MAX_LINES];
-		if (l->user[0] && !strcmp(l->user, user)) {
-			if (l->name[0]) {
-				snprintf(l->text, sizeof l->text, "<message supprimé>");
-			} else {
-				l->text[0] = 0;
-			}
-			l->text_color = C2D_Color32(0x80, 0x80, 0x80, 0xFF);
-		}
+		if (l->user[0] && !strcmp(l->user, user))
+			mark_deleted(l);
 	}
 }
 

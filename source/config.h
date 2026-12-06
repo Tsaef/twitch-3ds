@@ -9,6 +9,7 @@ typedef struct {
 	char refresh_token[128];
 	char user_id[32];        // compte connecté
 	char login[64];
+	int scopes_v;            // version des autorisations accordées (voir twitch.c)
 } Config;
 
 extern Config g_config;

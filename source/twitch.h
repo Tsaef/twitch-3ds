@@ -20,7 +20,13 @@ typedef enum {
 	ACT_CLIP,
 	ACT_AD,          // 30 s
 	ACT_LOGIN,       // connexion / déconnexion
-	ACT_COUNT
+	ACT_COUNT,
+	// Modération d'un message du chat : arg1 = id du message ou de l'auteur,
+	// arg2 = durée en secondes (timeout), arg3 = id de la chaîne (room-id)
+	ACT_MOD_DELETE = 100,
+	ACT_MOD_TIMEOUT,
+	ACT_MOD_BAN,
+	ACT_MOD_UNBAN
 } TwitchAction;
 
 typedef struct {
@@ -35,6 +41,8 @@ bool twitch_busy(void);
 void twitch_user_code(char *out, int outsz);  // code à saisir sur twitch.tv/activate
 void twitch_login_name(char *out, int outsz);
 ChatModes twitch_modes(void);
+// false si la session date d'avant l'ajout des autorisations de modération.
+bool twitch_can_moderate(void);
 // Lance une action (ignorée si une autre est en cours) ; false si refusée.
 bool twitch_action(TwitchAction a, const char *arg1, const char *arg2, const char *arg3);
 // Message à afficher (résultat d'une action) ; false s'il n'y en a pas.

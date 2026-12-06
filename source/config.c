@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -44,6 +45,8 @@ void config_load(void)
 			snprintf(g_config.refresh_token, sizeof g_config.refresh_token, "%s", val);
 		else if (!strcmp(key, "user_id"))
 			snprintf(g_config.user_id, sizeof g_config.user_id, "%s", val);
+		else if (!strcmp(key, "scopes_v"))
+			g_config.scopes_v = atoi(val);
 		else if (!strcmp(key, "login"))
 			snprintf(g_config.login, sizeof g_config.login, "%s", val);
 	}
@@ -59,8 +62,9 @@ bool config_save(void)
 		return false;
 	fprintf(f, "# Twitch 3DS\nchannel=%s\n", g_config.channel);
 	// Jetons du compte Twitch : ne partage pas ce fichier.
-	fprintf(f, "access_token=%s\nrefresh_token=%s\nuser_id=%s\nlogin=%s\n", g_config.access_token,
-	        g_config.refresh_token, g_config.user_id, g_config.login);
+	fprintf(f, "access_token=%s\nrefresh_token=%s\nuser_id=%s\nlogin=%s\nscopes_v=%d\n",
+	        g_config.access_token, g_config.refresh_token, g_config.user_id, g_config.login,
+	        g_config.scopes_v);
 	fclose(f);
 	return true;
 }

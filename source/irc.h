@@ -12,3 +12,4 @@ void irc_stop(void);
 void irc_poll(void);                  // à appeler à chaque image
 IrcState irc_state(void);
 const char *irc_status_text(void);
+const char *irc_room_id(void);  // identifiant Twitch de la chaîne affichée

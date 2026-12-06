@@ -16,7 +16,9 @@
 #define SCOPES                                                                                      \
 	"channel:manage:broadcast moderator:manage:chat_settings moderator:manage:shield_mode "     \
 	"channel:manage:polls channel:manage:raids clips:edit channel:edit:commercial chat:read " \
-	"chat:edit"
+	"chat:edit moderator:manage:banned_users moderator:manage:chat_messages"
+// À incrémenter quand SCOPES change : les sessions plus anciennes doivent se reconnecter.
+#define SCOPES_VERSION 2
 #define HELIX "https://api.twitch.tv/helix"
 
 static Thread worker;
@@ -191,6 +193,7 @@ static void poll_device(void)
 	HttpResponse r;
 	http_request("POST", "https://id.twitch.tv/oauth2/token", h, body, &r);
 	if (r.status == 200 && store_tokens(r.body)) {
+		g_config.scopes_v = SCOPES_VERSION;
 		if (fetch_user()) {
 			state = TW_LOGGED_IN;
 			modes_next_refresh = 0;
@@ -410,6 +413,43 @@ static void run_action(int a)
 		http_free(&r);
 		return;
 	}
+	case ACT_MOD_DELETE:
+		snprintf(path, sizeof path, "/moderation/chat?broadcaster_id=%s&moderator_id=%s&message_id=%s",
+		         arg[2], id, arg[0]);
+		helix("DELETE", path, NULL, &r);
+		if (r.status == 204)
+			set_message("Message supprimé");
+		else
+			report_error("Suppression", &r);
+		http_free(&r);
+		return;
+	case ACT_MOD_TIMEOUT:
+	case ACT_MOD_BAN:
+		snprintf(path, sizeof path, "/moderation/bans?broadcaster_id=%s&moderator_id=%s", arg[2], id);
+		if (a == ACT_MOD_TIMEOUT)
+			snprintf(body, sizeof body,
+			         "{\"data\":{\"user_id\":\"%s\",\"duration\":%s,\"reason\":\"Twitch 3DS\"}}", arg[0],
+			         arg[1]);
+		else
+			snprintf(body, sizeof body, "{\"data\":{\"user_id\":\"%s\",\"reason\":\"Twitch 3DS\"}}",
+			         arg[0]);
+		helix("POST", path, body, &r);
+		if (r.status == 200)
+			set_message(a == ACT_MOD_BAN ? "Utilisateur banni" : "Timeout appliqué");
+		else
+			report_error(a == ACT_MOD_BAN ? "Ban" : "Timeout", &r);
+		http_free(&r);
+		return;
+	case ACT_MOD_UNBAN:
+		snprintf(path, sizeof path, "/moderation/bans?broadcaster_id=%s&moderator_id=%s&user_id=%s", arg[2],
+		         id, arg[0]);
+		helix("DELETE", path, NULL, &r);
+		if (r.status == 204)
+			set_message("Utilisateur débanni");
+		else
+			report_error("Débannissement", &r);
+		http_free(&r);
+		return;
 	default:
 		return;
 	}
@@ -482,6 +522,7 @@ void twitch_exit(void)
 
 TwitchState twitch_state(void) { return state; }
 bool twitch_busy(void) { return busy || pending >= 0; }
+bool twitch_can_moderate(void) { return state == TW_LOGGED_IN && g_config.scopes_v >= SCOPES_VERSION; }
 
 void twitch_user_code(char *out, int outsz)
 {

@@ -12,7 +12,10 @@ Gestionnaire de stream Twitch pour (New) Nintendo 3DS :
 
 | Touche | Action |
 | --- | --- |
-| Croix / stick haut-bas | faire défiler le chat |
+| Croix haut/bas | choisir un message du chat |
+| A | modérer l'auteur du message choisi (supprimer, timeout, ban, débannir) |
+| B | retour / annuler la sélection |
+| Stick haut/bas | faire défiler le chat |
 | R | revenir en bas du chat |
 | SELECT | changer de chaîne |
 | START | quitter |

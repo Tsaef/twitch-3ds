@@ -28,9 +28,11 @@ static size_t inlen = 0;
 static u64 retry_at = 0, last_rx = 0, ping_sent = 0;
 static int retry_delay = 2;
 static char status[96] = "Hors ligne";
+static char room_id[24];
 
 IrcState irc_state(void) { return state; }
 const char *irc_status_text(void) { return status; }
+const char *irc_room_id(void) { return room_id; }
 
 static const u32 COL_SYS = 0xFF909090;  // ABGR
 
@@ -112,6 +114,7 @@ void irc_start(const char *ch)
 		if (*c >= 'A' && *c <= 'Z')
 			*c += 'a' - 'A';
 	retry_delay = 2;
+	room_id[0] = 0;
 	chat_init();
 	if (!channel[0]) {
 		state = IRC_OFF;
@@ -211,6 +214,12 @@ static void handle_line(char *line)
 		trailing = params + 1;
 	}
 
+	if (tags) {
+		char rid[24];
+		if (tag_get(tags, "room-id", rid, sizeof rid) && rid[0])
+			snprintf(room_id, sizeof room_id, "%s", rid);
+	}
+
 	char user[32] = "";
 	if (prefix) {
 		size_t n = strcspn(prefix, "!");
@@ -271,6 +280,12 @@ static void handle_line(char *line)
 			snprintf(nm, sizeof nm, "%s: ", name);
 		}
 		chat_add(user, badge, badge_col, nm, parse_color(color, user), trailing, text_col);
+		if (tags) {
+			char mid[40], uid[24];
+			tag_get(tags, "id", mid, sizeof mid);
+			tag_get(tags, "user-id", uid, sizeof uid);
+			chat_set_ids(mid, uid);
+		}
 	} else if (!strcmp(cmd, "USERNOTICE")) {
 		// Abonnements, raids, annonces... : message système de Twitch.
 		char sys[256];
@@ -289,6 +304,10 @@ static void handle_line(char *line)
 			chat_clear_user(trailing);
 		else
 			chat_clear_all();
+	} else if (!strcmp(cmd, "CLEARMSG")) {
+		char mid[40];
+		if (tags && tag_get(tags, "target-msg-id", mid, sizeof mid))
+			chat_delete_msg(mid);
 	} else if (!strcmp(cmd, "NOTICE") && trailing) {
 		chat_system(trailing, COL_SYS);
 	} else if (!strcmp(cmd, "RECONNECT")) {

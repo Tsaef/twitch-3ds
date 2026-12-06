@@ -4,8 +4,9 @@
 // Écran du bas  : actions rapides (comme le gestionnaire de stream de l'appli
 //                 mobile Twitch) ; elles demanderont la connexion au compte.
 //
-// Commandes : croix haut/bas = faire défiler le chat, SELECT = changer de
-// chaîne, START = quitter.
+// Commandes : croix haut/bas = choisir un message, A = le modérer (timeout,
+// ban, suppression), B = retour, stick = faire défiler le chat, R = revenir en
+// bas, SELECT = changer de chaîne, START = quitter.
 
 #include <3ds.h>
 #include <citro2d.h>
@@ -40,6 +41,53 @@ static C2D_TextBuf textbuf;
 // passer devant son fond.
 static float text_z = 0.5f;
 static int scroll = 0;  // lignes remontées depuis le bas du chat
+static u32 sel = 0;     // message sélectionné (ChatLine.msg_id), 0 = aucun
+
+#define VISIBLE_LINES (int)((240 - 20 - 4) / CHAT_LINE_H)
+
+// Index de la première ligne d'un message
+static int head_of(u32 id)
+{
+	for (int i = chat_count() - 1; i >= 0; i--) {
+		const ChatLine *l = chat_get(i);
+		if (l->msg_id == id && l->name[0])
+			return i;
+	}
+	return -1;
+}
+
+// Sélection du message précédent (dir < 0) ou suivant (dir > 0) d'un spectateur.
+static void select_step(int dir)
+{
+	int n = chat_count();
+	int h = sel ? head_of(sel) : -1;
+	int i = h >= 0 ? h + dir : (dir < 0 ? n - 1 : n);
+	for (; i >= 0 && i < n; i += dir) {
+		const ChatLine *l = chat_get(i);
+		if (l->name[0] && l->user_id[0] && l->msg_id != sel) {
+			sel = l->msg_id;
+			// Garder le message à l'écran
+			int last = n - 1 - scroll, firstv = last - VISIBLE_LINES + 1;
+			if (i > last)
+				scroll = n - 1 - i;
+			else if (i < firstv)
+				scroll = n - 1 - (i + VISIBLE_LINES - 1);
+			if (scroll < 0)
+				scroll = 0;
+			return;
+		}
+	}
+	if (dir > 0)
+		sel = 0;  // après le dernier message : plus de sélection
+}
+
+// --- Panneau de modération (écran du bas) ---
+static struct {
+	bool open;
+	char name[64], user_id[24], tw_id[40], room[24], text[96];
+	bool confirm_ban;
+} mod;
+
 
 // --- Texte ---------------------------------------------------------------------
 
@@ -92,6 +140,8 @@ static void draw_top(void)
 	float y = TOP_H - CHAT_LINE_H - 2;
 	for (int i = last; i >= 0 && y >= HEADER_H; i--, y -= CHAT_LINE_H) {
 		const ChatLine *l = chat_get(i);
+		if (sel && l->msg_id == sel)
+			C2D_DrawRectSolid(0, y, 0.2f, TOP_W, CHAT_LINE_H, C2D_Color32(0x91, 0x47, 0xFF, 0x60));
 		float x = 4;
 		x += draw_text(l->badge, x, y, CHAT_TEXT_SCALE, l->badge_color);
 		x += draw_text(l->name, x, y, CHAT_TEXT_SCALE, l->name_color);
@@ -138,6 +188,7 @@ static const Tile tiles[] = {
 #define TILE_H ((BOT_H - GRID_TOP - TILE_GAP * 5) / 4)
 
 static int pressed_tile = -1;
+static int pressed_mod = -1;
 static char toast[160];
 static u64 toast_until = 0;
 
@@ -164,6 +215,120 @@ static void show_toast(const char *msg)
 	toast_until = osGetTime() + 3500;
 }
 
+typedef struct {
+	const char *label;
+	u32 color;
+	int action;
+	const char *duration;
+} ModButton;
+
+static const ModButton mod_buttons[] = {
+	{ "Supprimer\nle message", COL_BLUE, ACT_MOD_DELETE, "" },
+	{ "Timeout\n1 minute", COL_PINK, ACT_MOD_TIMEOUT, "60" },
+	{ "Timeout\n10 minutes", COL_PINK, ACT_MOD_TIMEOUT, "600" },
+	{ "Timeout\n1 heure", COL_PINK, ACT_MOD_TIMEOUT, "3600" },
+	{ "Bannir", COL_RED, ACT_MOD_BAN, "" },
+	{ "Débannir", COL_GRAY, ACT_MOD_UNBAN, "" },
+};
+#define MOD_COUNT (int)(sizeof mod_buttons / sizeof mod_buttons[0])
+#define MOD_TOP 76
+#define MOD_W ((320 - 5 * 3) / 2)
+#define MOD_H ((240 - MOD_TOP - 5 * 4 - 16) / 3)
+
+static void mod_rect(int i, int *x, int *y)
+{
+	*x = 5 + (i % 2) * (MOD_W + 5);
+	*y = MOD_TOP + 5 + (i / 2) * (MOD_H + 5);
+}
+
+static int mod_button_at(int px, int py)
+{
+	for (int i = 0; i < MOD_COUNT; i++) {
+		int x, y;
+		mod_rect(i, &x, &y);
+		if (px >= x && px < x + MOD_W && py >= y && py < y + MOD_H)
+			return i;
+	}
+	return -1;
+}
+
+static void open_mod_panel(void)
+{
+	int h = sel ? head_of(sel) : -1;
+	if (h < 0)
+		return;
+	const ChatLine *l = chat_get(h);
+	memset(&mod, 0, sizeof mod);
+	snprintf(mod.name, sizeof mod.name, "%s", l->name);
+	char *colon = strrchr(mod.name, ':');
+	if (colon)
+		*colon = 0;
+	snprintf(mod.user_id, sizeof mod.user_id, "%s", l->user_id);
+	snprintf(mod.tw_id, sizeof mod.tw_id, "%s", l->tw_id);
+	snprintf(mod.room, sizeof mod.room, "%s", irc_room_id());
+	snprintf(mod.text, sizeof mod.text, "%s", l->text);
+	mod.open = true;
+}
+
+static void draw_mod_panel(int pressed)
+{
+	C2D_DrawRectSolid(0, 22, 0.05f, 320, 218, COL_BG);
+	char title[96];
+	snprintf(title, sizeof title, "Modérer %s", mod.name);
+	draw_text(title, 6, 28, 0.6f, COL_TEXT);
+	char excerpt[110];
+	snprintf(excerpt, sizeof excerpt, "« %.80s »", mod.text);
+	draw_text(excerpt, 6, 50, 0.42f, COL_DIM);
+	for (int i = 0; i < MOD_COUNT; i++) {
+		int x, y;
+		mod_rect(i, &x, &y);
+		u32 c = i == pressed ? COL_TEXT : mod_buttons[i].color;
+		C2D_DrawRectSolid(x, y, 0.1f, MOD_W, MOD_H, c);
+		char buf[64];
+		snprintf(buf, sizeof buf, "%s",
+		         mod_buttons[i].action == ACT_MOD_BAN && mod.confirm_ban ? "Confirmer\nle ban" : mod_buttons[i].label);
+		u32 tc = i == pressed ? COL_BG : COL_TEXT;
+		float cx = x + MOD_W / 2.0f;
+		char *second = strchr(buf, '\n');
+		if (second) {
+			*second++ = 0;
+			draw_centered(buf, cx, y + MOD_H / 2.0f - 13, 0.5f, tc);
+			draw_centered(second, cx, y + MOD_H / 2.0f + 0, 0.5f, tc);
+		} else {
+			draw_centered(buf, cx, y + MOD_H / 2.0f - 7, 0.5f, tc);
+		}
+	}
+	draw_centered("B : retour", 160, 240 - 15, 0.42f, COL_DIM);
+}
+
+static void on_mod_button(int i)
+{
+	const ModButton *b = &mod_buttons[i];
+	if (b->action == ACT_MOD_BAN && !mod.confirm_ban) {
+		mod.confirm_ban = true;
+		show_toast("Touche encore « Confirmer le ban » pour bannir");
+		return;
+	}
+	if (b->action == ACT_MOD_DELETE && !mod.tw_id[0]) {
+		show_toast("Ce message ne peut pas être supprimé");
+		return;
+	}
+	if (!mod.room[0]) {
+		show_toast("Chaîne inconnue, patiente quelques secondes");
+		return;
+	}
+	if (twitch_busy()) {
+		show_toast("Patiente, une action est en cours...");
+		return;
+	}
+	const char *target = b->action == ACT_MOD_DELETE ? mod.tw_id : mod.user_id;
+	if (twitch_action((TwitchAction)b->action, target, b->duration, mod.room)) {
+		show_toast("Envoi...");
+		mod.open = false;
+		sel = 0;
+	}
+}
+
 static void draw_bottom(void)
 {
 	C2D_DrawRectSolid(0, 0, 0, BOT_W, GRID_TOP, COL_HEADER);
@@ -180,7 +345,9 @@ static void draw_bottom(void)
 	draw_text(who, BOT_W - 6 - text_w(who, 0.42f), 6, 0.42f, COL_DIM);
 	ChatModes modes = twitch_modes();
 
-	for (int i = 0; i < TILE_COUNT; i++) {
+	if (mod.open)
+		draw_mod_panel(pressed_mod);
+	for (int i = 0; i < TILE_COUNT && !mod.open; i++) {
 		int x, y;
 		tile_rect(i, &x, &y);
 		u32 c = tiles[i].color;
@@ -359,11 +526,16 @@ int main(void)
 			if (ask_channel() && net_ok)
 				irc_start(g_config.channel);
 		}
-		// Défilement du chat (répétition quand on maintient)
+		// Croix haut/bas : sélectionner un message ; stick : faire défiler le chat
+		// (répétition quand on maintient).
 		static int repeat = 0;
-		if (held & (KEY_UP | KEY_DOWN | KEY_CPAD_UP | KEY_CPAD_DOWN)) {
+		if (!mod.open && (held & (KEY_DUP | KEY_DDOWN | KEY_CPAD_UP | KEY_CPAD_DOWN))) {
 			if (repeat == 0 || (repeat > 15 && repeat % 3 == 0)) {
-				if (held & (KEY_UP | KEY_CPAD_UP))
+				if (held & KEY_DUP)
+					select_step(-1);
+				else if (held & KEY_DDOWN)
+					select_step(+1);
+				else if (held & KEY_CPAD_UP)
 					scroll++;
 				else if (scroll > 0)
 					scroll--;
@@ -372,8 +544,24 @@ int main(void)
 		} else {
 			repeat = 0;
 		}
-		if (down & KEY_R)
+		if (down & KEY_R) {
 			scroll = 0;
+			sel = 0;
+		}
+		if ((down & KEY_A) && sel && !mod.open) {
+			if (twitch_state() != TW_LOGGED_IN)
+				show_toast("Connecte-toi d'abord pour modérer");
+			else if (!twitch_can_moderate())
+				show_toast("Déconnecte-toi puis reconnecte-toi pour autoriser la modération");
+			else
+				open_mod_panel();
+		}
+		if (down & KEY_B) {
+			if (mod.open)
+				mod.open = false;
+			else
+				sel = 0;
+		}
 
 		// Écran tactile : une tuile s'active au relâchement, si le doigt est resté dessus.
 		touchPosition tp;
@@ -382,15 +570,26 @@ int main(void)
 			hidTouchRead(&tp);
 			last_x = tp.px;
 			last_y = tp.py;
-			if (down & KEY_TOUCH)
+			if (mod.open) {
+				if (down & KEY_TOUCH)
+					pressed_mod = mod_button_at(tp.px, tp.py);
+				else if (pressed_mod >= 0 && mod_button_at(tp.px, tp.py) != pressed_mod)
+					pressed_mod = -1;
+			} else if (down & KEY_TOUCH) {
 				pressed_tile = tile_at(tp.px, tp.py);
-			else if (pressed_tile >= 0 && tile_at(tp.px, tp.py) != pressed_tile)
+			} else if (pressed_tile >= 0 && tile_at(tp.px, tp.py) != pressed_tile) {
 				pressed_tile = -1;
+			}
 		}
 		if ((up & KEY_TOUCH) && pressed_tile >= 0) {
 			if (tile_at(last_x, last_y) == pressed_tile)
 				on_tile(pressed_tile);
 			pressed_tile = -1;
+		}
+		if ((up & KEY_TOUCH) && pressed_mod >= 0) {
+			if (mod.open && mod_button_at(last_x, last_y) == pressed_mod)
+				on_mod_button(pressed_mod);
+			pressed_mod = -1;
 		}
 
 		if (net_ok)

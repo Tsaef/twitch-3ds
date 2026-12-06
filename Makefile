@@ -55,17 +55,23 @@ $(BUILD)/cacert.o: data/cacert.pem | $(BUILD)
 $(BUILD)/$(TARGET).elf: $(OBJS)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
-$(BUILD)/$(TARGET).smdh: | $(BUILD)
+$(BUILD)/$(TARGET).smdh: assets/icon.png | $(BUILD)
 	$(TOOLS)/smdhtool --create "$(APP_TITLE)" "$(APP_DESCRIPTION)" "$(APP_AUTHOR)" \
-		$(LIBCTRU)/default_icon.png $@
+		assets/icon.png $@
 
 $(TARGET).3dsx: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh
 	$(TOOLS)/3dsxtool $< $@ --smdh=$(BUILD)/$(TARGET).smdh
 
-# .cia : makerom doit être dans le PATH (la CI le télécharge)
+# .cia : makerom et bannertool doivent être dans le PATH (la CI les télécharge).
+# Bannière du menu HOME : image 256x128 + son (assets/), posés par bannertool sur
+# son modèle plat standard.
 cia: $(TARGET).cia
-$(TARGET).cia: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh cia/app.rsf
-	makerom -f cia -o $@ -target t -exefslogo -elf $< -rsf cia/app.rsf -icon $(BUILD)/$(TARGET).smdh
+$(BUILD)/banner.bnr: assets/banner.png assets/banner.wav | $(BUILD)
+	bannertool makebanner -i assets/banner.png -a assets/banner.wav -o $@
+
+$(TARGET).cia: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh $(BUILD)/banner.bnr cia/app.rsf
+	makerom -f cia -o $@ -target t -exefslogo -elf $< -rsf cia/app.rsf -icon $(BUILD)/$(TARGET).smdh \
+		-banner $(BUILD)/banner.bnr
 
 clean:
 	rm -rf $(BUILD) $(TARGET).3dsx $(TARGET).cia

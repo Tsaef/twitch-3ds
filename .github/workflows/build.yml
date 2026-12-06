@@ -28,6 +28,9 @@ jobs:
         run: |
           curl -fsSL -o /tmp/makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
           unzip -o -q /tmp/makerom.zip -d /tmp/makerom && chmod +x /tmp/makerom/makerom
+          curl -fsSL -o /tmp/bannertool.zip https://github.com/Epicpkmn11/bannertool/releases/download/v1.2.2/bannertool.zip
+          unzip -o -q /tmp/bannertool.zip -d /tmp/bannertool
+          cp /tmp/bannertool/linux-x86_64/bannertool /tmp/makerom/ && chmod +x /tmp/makerom/bannertool
           PATH="/tmp/makerom:$PATH" make cia
 
       - name: Upload artifact

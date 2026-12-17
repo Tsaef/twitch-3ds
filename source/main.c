@@ -4,9 +4,12 @@
 // Écran du bas  : actions rapides (comme le gestionnaire de stream de l'appli
 //                 mobile Twitch) ; elles demanderont la connexion au compte.
 //
+// Écran du bas en deux onglets : TWITCH (actions rapides) et DECK (télécommande
+// d'OBS : live, enregistrement, micro, scènes). L passe de l'un à l'autre.
+//
 // Commandes : croix haut/bas = choisir un message, A = le modérer (timeout,
 // ban, suppression), B = retour, stick = faire défiler le chat, R = revenir en
-// bas, SELECT = changer de chaîne, START = quitter.
+// bas, L = onglet Twitch/Deck, SELECT = changer de chaîne, START = quitter.
 
 #include <3ds.h>
 #include <citro2d.h>
@@ -23,6 +26,7 @@
 #include "chat.h"
 #include "config.h"
 #include "irc.h"
+#include "obs.h"
 #include "twitch.h"
 
 #define SOC_BUFFER_SIZE 0x100000
@@ -40,6 +44,8 @@
 #define COL_RED       RGBA(0xEB, 0x04, 0x00, 0xFF)
 #define COL_GRAY      RGBA(0x53, 0x53, 0x5F, 0xFF)
 #define COL_LIVE      RGBA(0xEB, 0x04, 0x00, 0xFF)
+#define COL_GREEN     RGBA(0x00, 0xA8, 0x4A, 0xFF)
+#define COL_SCENE     RGBA(0x2E, 0x2E, 0x38, 0xFF)
 
 static C2D_TextBuf textbuf;
 // Profondeur du texte : citro2d trie par profondeur, le texte d'un bandeau doit
@@ -47,6 +53,8 @@ static C2D_TextBuf textbuf;
 static float text_z = 0.5f;
 static int scroll = 0;  // lignes remontées depuis le bas du chat
 static u32 sel = 0;     // message sélectionné (ChatLine.msg_id), 0 = aucun
+enum { MODE_TWITCH, MODE_DECK };
+static int ui_mode = MODE_TWITCH;  // onglet de l'écran du bas
 
 #define VISIBLE_LINES (int)((240 - 20 - 4) / CHAT_LINE_H)
 
@@ -135,6 +143,25 @@ static void draw_top(void)
 	u32 dot = irc_state() == IRC_JOINED ? C2D_Color32(0x00, 0xC8, 0x53, 0xFF) : COL_GRAY;
 	C2D_DrawCircleSolid(10, HEADER_H / 2, 0.5f, 4, dot);
 	draw_text(irc_status_text(), 20, 3, 0.5f, COL_TEXT);
+	// État d'OBS (mode Deck) : en direct / enregistrement
+	const ObsInfo *o = obs_info();
+	if (o->state == OBS_READY) {
+		float x = TOP_W - 6;
+		if (o->recording) {
+			x -= text_w("REC", 0.45f);
+			draw_text("REC", x, 4, 0.45f, COL_TEXT);
+			x -= 10;
+			C2D_DrawCircleSolid(x + 4, HEADER_H / 2, 0.5f, 4, COL_RED);
+			x -= 8;
+		}
+		if (o->streaming) {
+			x -= text_w("EN DIRECT", 0.45f) + 6;
+			C2D_DrawRectSolid(x - 3, 3, 0.4f, text_w("EN DIRECT", 0.45f) + 6, 14, COL_RED);
+			text_z = 0.6f;
+			draw_text("EN DIRECT", x, 4, 0.45f, COL_TEXT);
+			text_z = 0.5f;
+		}
+	}
 
 	int n = chat_count();
 	int visible = (int)((TOP_H - HEADER_H - 4) / CHAT_LINE_H);
@@ -273,6 +300,7 @@ static void open_mod_panel(void)
 	snprintf(mod.room, sizeof mod.room, "%s", irc_room_id());
 	snprintf(mod.text, sizeof mod.text, "%s", l->text);
 	mod.open = true;
+	ui_mode = MODE_TWITCH;
 }
 
 static void draw_mod_panel(int pressed)
@@ -378,13 +406,244 @@ static void on_cat_row(int i)
 	}
 }
 
+// --- Mode Deck : télécommande d'OBS ----------------------------------------------------
+
+
+enum { DK_SETTINGS, DK_LIVE, DK_REC, DK_MIC, DK_DESKTOP, DK_SCENE, DK_NEXT_PAGE };
+typedef struct {
+	char label[80];
+	u32 color;
+	int kind, arg;
+	bool on;   // pastille « ON » / état actif
+} DeckTile;
+
+#define DECK_FIXED 4      // live, rec, micro, son du PC
+#define DECK_SLOTS 12
+static int deck_page = 0;
+static int pressed_deck = -1;
+static u64 live_confirm_until = 0;
+
+static int build_deck(DeckTile *t)
+{
+	const ObsInfo *o = obs_info();
+	int n = 0;
+	if (o->state != OBS_READY) {
+		t[n++] = (DeckTile){ "Réglages\nOBS", COL_PURPLE, DK_SETTINGS, 0, false };
+		return n;
+	}
+	bool confirm = osGetTime() < live_confirm_until;
+	t[n++] = (DeckTile){ "", o->streaming ? COL_RED : COL_GREEN, DK_LIVE, 0, o->streaming };
+	snprintf(t[0].label, sizeof t[0].label, "%s",
+	         confirm ? (o->streaming ? "Confirmer\nl'arrêt" : "Confirmer\nle lancement")
+	                 : (o->streaming ? "Arrêter\nle live" : "Lancer\nle live"));
+	t[n++] = (DeckTile){ "", o->recording ? COL_RED : COL_PINK, DK_REC, 0, o->recording };
+	snprintf(t[1].label, sizeof t[1].label, "%s", o->recording ? "Arrêter\nl'enregistrement" : "Enregistrer");
+	if (o->has_mic)
+		t[n++] = (DeckTile){ "", o->mic_muted ? COL_GRAY : COL_BLUE, DK_MIC, 0, false };
+	else
+		t[n++] = (DeckTile){ "Pas de\nmicro", COL_GRAY, -1, 0, false };
+	snprintf(t[2].label, sizeof t[2].label, "%s", !o->has_mic ? "Pas de\nmicro" : o->mic_muted ? "Micro\ncoupé" : "Micro\nactif");
+	if (o->has_desktop)
+		t[n++] = (DeckTile){ "", o->desktop_muted ? COL_GRAY : COL_BLUE, DK_DESKTOP, 0, false };
+	else
+		t[n++] = (DeckTile){ "Pas de\nson PC", COL_GRAY, -1, 0, false };
+	snprintf(t[3].label, sizeof t[3].label, "%s", !o->has_desktop ? "Pas de\nson PC" : o->desktop_muted ? "Son PC\ncoupé" : "Son PC\nactif");
+
+	// Scènes : 8 places, ou 7 + « suivantes » s'il y en a plus.
+	int slots = DECK_SLOTS - DECK_FIXED;
+	bool paged = o->scene_count > slots;
+	int per_page = paged ? slots - 1 : slots;
+	int pages = paged ? (o->scene_count + per_page - 1) / per_page : 1;
+	if (deck_page >= pages)
+		deck_page = 0;
+	for (int i = deck_page * per_page; i < o->scene_count && n < DECK_FIXED + per_page; i++) {
+		bool cur = !strcmp(o->scenes[i], o->current_scene);
+		t[n] = (DeckTile){ "", cur ? COL_GREEN : COL_SCENE, DK_SCENE, i, cur };
+		snprintf(t[n].label, sizeof t[n].label, "%s", o->scenes[i]);
+		n++;
+	}
+	if (paged) {
+		t[n] = (DeckTile){ "", COL_PURPLE, DK_NEXT_PAGE, 0, false };
+		snprintf(t[n].label, sizeof t[n].label, "Scènes\n%d/%d >", deck_page + 1, pages);
+		n++;
+	}
+	return n;
+}
+
+// Étiquette sur une ou deux lignes ; '\n' force la coupure, sinon on coupe au
+// dernier espace qui tient, et on raccourcit ce qui dépasse.
+static void fit(char *s, float maxw, float scale)
+{
+	while (*s && text_w(s, scale) > maxw) {
+		size_t n = strlen(s);
+		do
+			n--;
+		while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80);
+		s[n] = 0;
+	}
+}
+
+static void draw_label(const char *label, float x, float y, float w, float h, u32 color)
+{
+	const float sc = 0.45f, maxw = w - 6;
+	char a[80], b[80] = "";
+	snprintf(a, sizeof a, "%s", label);
+	char *nl = strchr(a, '\n');
+	if (nl) {
+		*nl = 0;
+		snprintf(b, sizeof b, "%s", nl + 1);
+	} else if (text_w(a, sc) > maxw) {
+		char *sp = NULL;
+		for (char *c = a; *c; c++) {
+			if (*c == ' ') {
+				*c = 0;
+				bool fits = text_w(a, sc) <= maxw;
+				*c = ' ';
+				if (!fits)
+					break;
+				sp = c;
+			}
+		}
+		if (sp) {
+			*sp = 0;
+			snprintf(b, sizeof b, "%s", sp + 1);
+		}
+	}
+	fit(a, maxw, sc);
+	fit(b, maxw, sc);
+	float cx = x + w / 2;
+	if (b[0]) {
+		draw_centered(a, cx, y + h / 2 - 13, sc, color);
+		draw_centered(b, cx, y + h / 2, sc, color);
+	} else {
+		draw_centered(a, cx, y + h / 2 - 7, sc, color);
+	}
+}
+
+static void draw_deck(void)
+{
+	DeckTile t[DECK_SLOTS];
+	int n = build_deck(t);
+	for (int i = 0; i < n; i++) {
+		int x, y;
+		tile_rect(i, &x, &y);
+		u32 c = i == pressed_deck ? COL_TEXT : t[i].color;
+		C2D_DrawRectSolid(x, y, 0.1f, TILE_W, TILE_H, c);
+		if (t[i].on && t[i].kind == DK_SCENE) {
+			C2D_DrawRectSolid(x + TILE_W - 30, y + 2, 0.2f, 28, 10, COL_TEXT);
+			draw_text("ACTIF", x + TILE_W - 28, y + 1, 0.33f, COL_BG);
+		} else if (t[i].on) {
+			C2D_DrawCircleSolid(x + 8, y + 8, 0.2f, 4, COL_TEXT);
+		}
+		draw_label(t[i].label, x, y, TILE_W, TILE_H, i == pressed_deck ? COL_BG : COL_TEXT);
+	}
+	const ObsInfo *o = obs_info();
+	if (o->state != OBS_READY) {
+		float y = GRID_TOP + TILE_H + 20;
+		draw_text(o->status, 8, y, 0.45f, COL_TEXT);
+		draw_text("Dans OBS : Outils > Paramètres du serveur WebSocket,", 8, y + 22, 0.42f, COL_DIM);
+		draw_text("coche « Activer le serveur WebSocket », puis note", 8, y + 36, 0.42f, COL_DIM);
+		draw_text("l'IP du PC, le port (4455) et le mot de passe.", 8, y + 50, 0.42f, COL_DIM);
+		draw_text("Touche « Réglages OBS » pour les saisir.", 8, y + 70, 0.42f, COL_DIM);
+	}
+}
+
+static bool ask_text(const char *hint, const char *initial, char *out, int outsz, bool optional);
+
+static void obs_settings(void)
+{
+	char host[64], port[8], pass[128];
+	if (!ask_text("IP du PC qui fait tourner OBS (ex. 192.168.1.20)", g_config.obs_host, host, sizeof host, false))
+		return;
+	snprintf(port, sizeof port, "%d", g_config.obs_port ? g_config.obs_port : 4455);
+	SwkbdState kb;
+	swkbdInit(&kb, SWKBD_TYPE_NUMPAD, 2, 5);
+	swkbdSetHintText(&kb, "Port (4455 par défaut)");
+	swkbdSetInitialText(&kb, port);
+	if (swkbdInputText(&kb, port, sizeof port) != SWKBD_BUTTON_CONFIRM)
+		return;
+	swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, sizeof pass - 1);
+	swkbdSetHintText(&kb, "Mot de passe du serveur WebSocket (vide si aucun)");
+	swkbdSetPasswordMode(&kb, SWKBD_PASSWORD_HIDE_DELAY);
+	swkbdSetInitialText(&kb, g_config.obs_password);
+	if (swkbdInputText(&kb, pass, sizeof pass) != SWKBD_BUTTON_CONFIRM)
+		return;
+	snprintf(g_config.obs_host, sizeof g_config.obs_host, "%s", host);
+	g_config.obs_port = atoi(port) > 0 ? atoi(port) : 4455;
+	snprintf(g_config.obs_password, sizeof g_config.obs_password, "%s", pass);
+	config_save();
+	obs_start();
+}
+
+static void on_deck_tile(int i)
+{
+	DeckTile t[DECK_SLOTS];
+	int n = build_deck(t);
+	if (i >= n)
+		return;
+	const ObsInfo *o = obs_info();
+	switch (t[i].kind) {
+	case DK_SETTINGS:
+		obs_settings();
+		break;
+	case DK_LIVE:
+		// Double appui : on ne lance pas (ni n'arrête) un live par accident.
+		if (osGetTime() < live_confirm_until) {
+			live_confirm_until = 0;
+			obs_toggle_stream();
+			show_toast(o->streaming ? "Arrêt du live..." : "Lancement du live...");
+		} else {
+			live_confirm_until = osGetTime() + 3000;
+		}
+		break;
+	case DK_REC:
+		obs_toggle_record();
+		break;
+	case DK_MIC:
+		obs_toggle_mute(o->mic_name);
+		break;
+	case DK_DESKTOP:
+		obs_toggle_mute(o->desktop_name);
+		break;
+	case DK_SCENE:
+		obs_set_scene(o->scenes[t[i].arg]);
+		break;
+	case DK_NEXT_PAGE:
+		deck_page++;
+		break;
+	}
+}
+
+// En-tête de l'écran du bas : onglets Twitch / Deck
+#define TAB_W 70
+static int tab_at(int px, int py)
+{
+	if (py >= GRID_TOP)
+		return -1;
+	if (px < TAB_W)
+		return MODE_TWITCH;
+	if (px < TAB_W * 2)
+		return MODE_DECK;
+	return -1;
+}
+
 static void draw_bottom(void)
 {
 	C2D_DrawRectSolid(0, 0, 0, BOT_W, GRID_TOP, COL_HEADER);
-	draw_text("ACTIONS RAPIDES", 6, 4, 0.5f, COL_TEXT);
+	for (int m = 0; m < 2; m++) {
+		bool act = ui_mode == m;
+		if (act)
+			C2D_DrawRectSolid(m * TAB_W, 0, 0.05f, TAB_W, GRID_TOP, m == MODE_DECK ? COL_GREEN : COL_PURPLE);
+		draw_centered(m == MODE_TWITCH ? "TWITCH" : "DECK", m * TAB_W + TAB_W / 2.0f, 4, 0.5f,
+		              act ? COL_TEXT : COL_DIM);
+	}
 	char who[80];
 	TwitchState ts = twitch_state();
-	if (ts == TW_LOGGED_IN) {
+	if (ui_mode == MODE_DECK) {
+		const ObsInfo *o = obs_info();
+		snprintf(who, sizeof who, "%s", o->state == OBS_READY ? "OBS connecté"
+		                                : o->state == OBS_OFF ? "OBS non configuré" : "OBS hors ligne");
+	} else if (ts == TW_LOGGED_IN) {
 		char login[64];
 		twitch_login_name(login, sizeof login);
 		snprintf(who, sizeof who, "%s%s", twitch_busy() ? "... " : "", login);
@@ -394,8 +653,10 @@ static void draw_bottom(void)
 	draw_text(who, BOT_W - 6 - text_w(who, 0.42f), 6, 0.42f, COL_DIM);
 	ChatModes modes = twitch_modes();
 
-	bool panel = mod.open || cat.count > 0;
-	if (mod.open)
+	bool panel = mod.open || cat.count > 0 || ui_mode == MODE_DECK;
+	if (ui_mode == MODE_DECK)
+		draw_deck();
+	else if (mod.open)
 		draw_mod_panel(pressed_mod);
 	else if (cat.count > 0)
 		draw_cat_panel();
@@ -432,7 +693,7 @@ static void draw_bottom(void)
 		}
 	}
 
-	if (ts == TW_WAIT_CODE) {
+	if (ts == TW_WAIT_CODE && ui_mode == MODE_TWITCH) {
 		char code[32];
 		twitch_user_code(code, sizeof code);
 		C2D_DrawRectSolid(0, GRID_TOP, 0.7f, BOT_W, BOT_H - GRID_TOP, C2D_Color32(0x18, 0x18, 0x1B, 0xF0));
@@ -604,6 +865,8 @@ int main(void)
 		twitch_init();
 	if (!g_config.channel[0] && !g_config.access_token[0])
 		ask_channel();
+	if (net_ok && g_config.obs_host[0])
+		obs_start();
 	if (net_ok)
 		irc_start(g_config.channel);
 	else
@@ -640,6 +903,8 @@ int main(void)
 			scroll = 0;
 			sel = 0;
 		}
+		if (down & KEY_L)
+			ui_mode = ui_mode == MODE_TWITCH ? MODE_DECK : MODE_TWITCH;
 		if ((down & KEY_A) && sel && !mod.open) {
 			if (twitch_state() != TW_LOGGED_IN)
 				show_toast("Connecte-toi d'abord pour modérer");
@@ -664,7 +929,14 @@ int main(void)
 			hidTouchRead(&tp);
 			last_x = tp.px;
 			last_y = tp.py;
-			if (cat.count > 0 && !mod.open) {
+			if ((down & KEY_TOUCH) && tab_at(tp.px, tp.py) >= 0) {
+				ui_mode = tab_at(tp.px, tp.py);
+			} else if (ui_mode == MODE_DECK) {
+				if (down & KEY_TOUCH)
+					pressed_deck = tile_at(tp.px, tp.py);
+				else if (pressed_deck >= 0 && tile_at(tp.px, tp.py) != pressed_deck)
+					pressed_deck = -1;
+			} else if (cat.count > 0 && !mod.open) {
 				if (down & KEY_TOUCH)
 					pressed_cat = cat_row_at(tp.px, tp.py);
 				else if (pressed_cat >= 0 && cat_row_at(tp.px, tp.py) != pressed_cat)
@@ -679,6 +951,11 @@ int main(void)
 			} else if (pressed_tile >= 0 && tile_at(tp.px, tp.py) != pressed_tile) {
 				pressed_tile = -1;
 			}
+		}
+		if ((up & KEY_TOUCH) && pressed_deck >= 0) {
+			if (ui_mode == MODE_DECK && tile_at(last_x, last_y) == pressed_deck)
+				on_deck_tile(pressed_deck);
+			pressed_deck = -1;
 		}
 		if ((up & KEY_TOUCH) && pressed_tile >= 0) {
 			if (tile_at(last_x, last_y) == pressed_tile)
@@ -696,8 +973,10 @@ int main(void)
 			pressed_mod = -1;
 		}
 
-		if (net_ok)
+		if (net_ok) {
 			irc_poll();
+			obs_poll();
+		}
 		char msg[160];
 		if (twitch_take_message(msg, sizeof msg))
 			show_toast(msg);
@@ -729,6 +1008,7 @@ int main(void)
 	}
 
 	irc_stop();
+	obs_stop();
 	if (net_ok) {
 		twitch_exit();
 		socExit();

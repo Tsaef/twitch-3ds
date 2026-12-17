@@ -10,6 +10,9 @@ typedef struct {
 	char user_id[32];        // compte connecté
 	char login[64];
 	int scopes_v;            // version des autorisations accordées (voir twitch.c)
+	char obs_host[64];       // OBS (mode Deck) : adresse IP du PC, port, mot de passe
+	int obs_port;
+	char obs_password[128];
 } Config;
 
 extern Config g_config;

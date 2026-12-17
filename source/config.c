@@ -45,6 +45,12 @@ void config_load(void)
 			snprintf(g_config.refresh_token, sizeof g_config.refresh_token, "%s", val);
 		else if (!strcmp(key, "user_id"))
 			snprintf(g_config.user_id, sizeof g_config.user_id, "%s", val);
+		else if (!strcmp(key, "obs_host"))
+			snprintf(g_config.obs_host, sizeof g_config.obs_host, "%s", val);
+		else if (!strcmp(key, "obs_port"))
+			g_config.obs_port = atoi(val);
+		else if (!strcmp(key, "obs_password"))
+			snprintf(g_config.obs_password, sizeof g_config.obs_password, "%s", val);
 		else if (!strcmp(key, "scopes_v"))
 			g_config.scopes_v = atoi(val);
 		else if (!strcmp(key, "login"))
@@ -65,6 +71,8 @@ bool config_save(void)
 	fprintf(f, "access_token=%s\nrefresh_token=%s\nuser_id=%s\nlogin=%s\nscopes_v=%d\n",
 	        g_config.access_token, g_config.refresh_token, g_config.user_id, g_config.login,
 	        g_config.scopes_v);
+	fprintf(f, "obs_host=%s\nobs_port=%d\nobs_password=%s\n", g_config.obs_host,
+	        g_config.obs_port ? g_config.obs_port : 4455, g_config.obs_password);
 	fclose(f);
 	return true;
 }

@@ -8,6 +8,18 @@ Gestionnaire de stream Twitch pour (New) Nintendo 3DS :
   mobile Twitch (infos du stream, modes du chat, sondage, raid, mode bouclier,
   marqueur, clip, pub).
 
+## Mode Deck (OBS)
+
+L'onglet **DECK** de l'écran du bas (ou la touche L) transforme la 3DS en
+télécommande d'OBS Studio : lancer/arrêter le live (double appui), enregistrer,
+couper le micro ou le son du PC, changer de scène. L'écran du haut affiche
+« EN DIRECT » / « REC ».
+
+Dans OBS (version 28 ou plus) : *Outils > Paramètres du serveur WebSocket*,
+cocher *Activer le serveur WebSocket*, noter l'IP du PC, le port (4455) et le
+mot de passe, puis les saisir sur la 3DS (tuile *Réglages OBS*). La 3DS et le
+PC doivent être sur le même réseau.
+
 ## Commandes
 
 | Touche | Action |
@@ -17,6 +29,7 @@ Gestionnaire de stream Twitch pour (New) Nintendo 3DS :
 | B | retour / annuler la sélection |
 | Stick haut/bas | faire défiler le chat |
 | R | revenir en bas du chat |
+| L | passer de l'onglet Twitch à l'onglet Deck |
 | SELECT | changer de chaîne |
 | START | quitter |
 

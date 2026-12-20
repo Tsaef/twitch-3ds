@@ -11,9 +11,11 @@ Gestionnaire de stream Twitch pour (New) Nintendo 3DS :
 ## Mode Deck (OBS)
 
 L'onglet **DECK** de l'écran du bas (ou la touche L) transforme la 3DS en
-télécommande d'OBS Studio : lancer/arrêter le live (double appui), enregistrer,
-couper le micro ou le son du PC, changer de scène. L'écran du haut affiche
-« EN DIRECT » / « REC ».
+télécommande d'OBS Studio : les scènes en haut (la scène en cours en vert), et
+une barre de contrôles séparée en bas : micro, son du PC, enregistrement, et
+lancer/arrêter le live (coin en bas à droite, double appui). L'écran du haut
+affiche « EN DIRECT » / « REC ». « OBS connecté (régler) » en haut à droite
+permet de changer l'adresse ou le mot de passe.
 
 Dans OBS (version 28 ou plus) : *Outils > Paramètres du serveur WebSocket*,
 cocher *Activer le serveur WebSocket*, noter l'IP du PC, le port (4455) et le

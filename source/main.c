@@ -414,60 +414,104 @@ typedef struct {
 	char label[80];
 	u32 color;
 	int kind, arg;
-	bool on;   // pastille « ON » / état actif
+	bool on;          // état actif (scène en cours, live, enregistrement)
+	int x, y, w, h;   // position sur l'écran du bas
 } DeckTile;
 
-#define DECK_FIXED 4      // live, rec, micro, son du PC
-#define DECK_SLOTS 12
+// Disposition : les scènes en haut (3 x 3), séparées des contrôles (barre du
+// bas). « Live » est dans le coin en bas à droite, loin des onglets.
+#define DECK_SLOTS 16
+#define SCENE_TOP 36
+#define SCENE_COLS 3
+#define SCENE_ROWS 3
+#define SCENE_GAP 4
+#define SCENE_W ((BOT_W - SCENE_GAP * (SCENE_COLS + 1)) / SCENE_COLS)
+#define SCENE_H 40
+#define BAR_TOP 186
+#define BAR_H (BOT_H - BAR_TOP - 4)
+#define BAR_GAP 4
 static int deck_page = 0;
 static int pressed_deck = -1;
 static u64 live_confirm_until = 0;
+
+static void put(DeckTile *t, int *n, const char *label, u32 color, int kind, int arg, bool on, int x, int y,
+                int w, int h)
+{
+	DeckTile *d = &t[(*n)++];
+	snprintf(d->label, sizeof d->label, "%s", label);
+	d->color = color;
+	d->kind = kind;
+	d->arg = arg;
+	d->on = on;
+	d->x = x;
+	d->y = y;
+	d->w = w;
+	d->h = h;
+}
 
 static int build_deck(DeckTile *t)
 {
 	const ObsInfo *o = obs_info();
 	int n = 0;
 	if (o->state != OBS_READY) {
-		t[n++] = (DeckTile){ "Réglages\nOBS", COL_PURPLE, DK_SETTINGS, 0, false };
+		put(t, &n, "Réglages\nOBS", COL_PURPLE, DK_SETTINGS, 0, false, 5, 27, TILE_W, TILE_H);
 		return n;
 	}
-	bool confirm = osGetTime() < live_confirm_until;
-	t[n++] = (DeckTile){ "", o->streaming ? COL_RED : COL_GREEN, DK_LIVE, 0, o->streaming };
-	snprintf(t[0].label, sizeof t[0].label, "%s",
-	         confirm ? (o->streaming ? "Confirmer\nl'arrêt" : "Confirmer\nle lancement")
-	                 : (o->streaming ? "Arrêter\nle live" : "Lancer\nle live"));
-	t[n++] = (DeckTile){ "", o->recording ? COL_RED : COL_PINK, DK_REC, 0, o->recording };
-	snprintf(t[1].label, sizeof t[1].label, "%s", o->recording ? "Arrêter\nl'enregistrement" : "Enregistrer");
-	if (o->has_mic)
-		t[n++] = (DeckTile){ "", o->mic_muted ? COL_GRAY : COL_BLUE, DK_MIC, 0, false };
-	else
-		t[n++] = (DeckTile){ "Pas de\nmicro", COL_GRAY, -1, 0, false };
-	snprintf(t[2].label, sizeof t[2].label, "%s", !o->has_mic ? "Pas de\nmicro" : o->mic_muted ? "Micro\ncoupé" : "Micro\nactif");
-	if (o->has_desktop)
-		t[n++] = (DeckTile){ "", o->desktop_muted ? COL_GRAY : COL_BLUE, DK_DESKTOP, 0, false };
-	else
-		t[n++] = (DeckTile){ "Pas de\nson PC", COL_GRAY, -1, 0, false };
-	snprintf(t[3].label, sizeof t[3].label, "%s", !o->has_desktop ? "Pas de\nson PC" : o->desktop_muted ? "Son PC\ncoupé" : "Son PC\nactif");
-
-	// Scènes : 8 places, ou 7 + « suivantes » s'il y en a plus.
-	int slots = DECK_SLOTS - DECK_FIXED;
+	// Scènes : 9 places, ou 8 + « suivantes » s'il y en a plus.
+	int slots = SCENE_COLS * SCENE_ROWS;
 	bool paged = o->scene_count > slots;
 	int per_page = paged ? slots - 1 : slots;
 	int pages = paged ? (o->scene_count + per_page - 1) / per_page : 1;
 	if (deck_page >= pages)
 		deck_page = 0;
-	for (int i = deck_page * per_page; i < o->scene_count && n < DECK_FIXED + per_page; i++) {
+	int k = 0;
+	for (int i = deck_page * per_page; i < o->scene_count && k < per_page; i++, k++) {
 		bool cur = !strcmp(o->scenes[i], o->current_scene);
-		t[n] = (DeckTile){ "", cur ? COL_GREEN : COL_SCENE, DK_SCENE, i, cur };
-		snprintf(t[n].label, sizeof t[n].label, "%s", o->scenes[i]);
-		n++;
+		put(t, &n, o->scenes[i], cur ? COL_GREEN : COL_SCENE, DK_SCENE, i, cur,
+		    SCENE_GAP + (k % SCENE_COLS) * (SCENE_W + SCENE_GAP), SCENE_TOP + (k / SCENE_COLS) * (SCENE_H + SCENE_GAP),
+		    SCENE_W, SCENE_H);
 	}
 	if (paged) {
-		t[n] = (DeckTile){ "", COL_PURPLE, DK_NEXT_PAGE, 0, false };
-		snprintf(t[n].label, sizeof t[n].label, "Scènes\n%d/%d >", deck_page + 1, pages);
-		n++;
+		char lbl[32];
+		snprintf(lbl, sizeof lbl, "Scènes\n%d/%d >", deck_page + 1, pages);
+		k = slots - 1;
+		put(t, &n, lbl, COL_PURPLE, DK_NEXT_PAGE, 0, false, SCENE_GAP + (k % SCENE_COLS) * (SCENE_W + SCENE_GAP),
+		    SCENE_TOP + (k / SCENE_COLS) * (SCENE_H + SCENE_GAP), SCENE_W, SCENE_H);
 	}
+
+	// Barre de contrôles : micro, son du PC, enregistrement, live.
+	const int bw = (BOT_W - BAR_GAP * 5) / 4;
+	int x = BAR_GAP;
+	if (o->has_mic)
+		put(t, &n, o->mic_muted ? "Micro\ncoupé" : "Micro", o->mic_muted ? COL_GRAY : COL_BLUE, DK_MIC, 0, false, x,
+		    BAR_TOP, bw, BAR_H);
+	else
+		put(t, &n, "Pas de\nmicro", COL_GRAY, -1, 0, false, x, BAR_TOP, bw, BAR_H);
+	x += bw + BAR_GAP;
+	if (o->has_desktop)
+		put(t, &n, o->desktop_muted ? "Son PC\ncoupé" : "Son PC", o->desktop_muted ? COL_GRAY : COL_BLUE, DK_DESKTOP,
+		    0, false, x, BAR_TOP, bw, BAR_H);
+	else
+		put(t, &n, "Pas de\nson PC", COL_GRAY, -1, 0, false, x, BAR_TOP, bw, BAR_H);
+	x += bw + BAR_GAP;
+	put(t, &n, o->recording ? "Arrêter\nl'enreg." : "Enreg.", o->recording ? COL_RED : COL_PINK, DK_REC, 0,
+	    o->recording, x, BAR_TOP, bw, BAR_H);
+	x += bw + BAR_GAP;
+	bool confirm = osGetTime() < live_confirm_until;
+	put(t, &n,
+	    confirm ? "Confirmer" : (o->streaming ? "Arrêter\nle live" : "Lancer\nle live"),
+	    confirm ? COL_RED : (o->streaming ? COL_RED : COL_GREEN), DK_LIVE, 0, o->streaming, x, BAR_TOP, bw, BAR_H);
 	return n;
+}
+
+static int deck_tile_at(int px, int py)
+{
+	DeckTile t[DECK_SLOTS];
+	int n = build_deck(t);
+	for (int i = 0; i < n; i++)
+		if (px >= t[i].x && px < t[i].x + t[i].w && py >= t[i].y && py < t[i].y + t[i].h)
+			return i;
+	return -1;
 }
 
 // Étiquette sur une ou deux lignes ; '\n' force la coupure, sinon on coupe au
@@ -524,22 +568,20 @@ static void draw_deck(void)
 {
 	DeckTile t[DECK_SLOTS];
 	int n = build_deck(t);
-	for (int i = 0; i < n; i++) {
-		int x, y;
-		tile_rect(i, &x, &y);
-		u32 c = i == pressed_deck ? COL_TEXT : t[i].color;
-		C2D_DrawRectSolid(x, y, 0.1f, TILE_W, TILE_H, c);
-		if (t[i].on && t[i].kind == DK_SCENE) {
-			C2D_DrawRectSolid(x + TILE_W - 30, y + 2, 0.2f, 28, 10, COL_TEXT);
-			draw_text("ACTIF", x + TILE_W - 28, y + 1, 0.33f, COL_BG);
-		} else if (t[i].on) {
-			C2D_DrawCircleSolid(x + 8, y + 8, 0.2f, 4, COL_TEXT);
-		}
-		draw_label(t[i].label, x, y, TILE_W, TILE_H, i == pressed_deck ? COL_BG : COL_TEXT);
-	}
 	const ObsInfo *o = obs_info();
+	if (o->state == OBS_READY) {
+		draw_text("SCÈNES", 6, 23, 0.38f, COL_DIM);
+		C2D_DrawRectSolid(6, BAR_TOP - 7, 0.1f, BOT_W - 12, 1, COL_GRAY);
+	}
+	for (int i = 0; i < n; i++) {
+		u32 c = i == pressed_deck ? COL_TEXT : t[i].color;
+		C2D_DrawRectSolid(t[i].x, t[i].y, 0.1f, t[i].w, t[i].h, c);
+		if (t[i].on && t[i].kind != DK_SCENE)
+			C2D_DrawCircleSolid(t[i].x + 7, t[i].y + 7, 0.2f, 3, COL_TEXT);  // en cours
+		draw_label(t[i].label, t[i].x, t[i].y, t[i].w, t[i].h, i == pressed_deck ? COL_BG : COL_TEXT);
+	}
 	if (o->state != OBS_READY) {
-		float y = GRID_TOP + TILE_H + 20;
+		float y = 27 + TILE_H + 14;
 		draw_text(o->status, 8, y, 0.45f, COL_TEXT);
 		draw_text("Dans OBS : Outils > Paramètres du serveur WebSocket,", 8, y + 22, 0.42f, COL_DIM);
 		draw_text("coche « Activer le serveur WebSocket », puis note", 8, y + 36, 0.42f, COL_DIM);
@@ -641,7 +683,7 @@ static void draw_bottom(void)
 	TwitchState ts = twitch_state();
 	if (ui_mode == MODE_DECK) {
 		const ObsInfo *o = obs_info();
-		snprintf(who, sizeof who, "%s", o->state == OBS_READY ? "OBS connecté"
+		snprintf(who, sizeof who, "%s", o->state == OBS_READY ? "OBS connecté (régler)"
 		                                : o->state == OBS_OFF ? "OBS non configuré" : "OBS hors ligne");
 	} else if (ts == TW_LOGGED_IN) {
 		char login[64];
@@ -931,10 +973,12 @@ int main(void)
 			last_y = tp.py;
 			if ((down & KEY_TOUCH) && tab_at(tp.px, tp.py) >= 0) {
 				ui_mode = tab_at(tp.px, tp.py);
+			} else if ((down & KEY_TOUCH) && ui_mode == MODE_DECK && tp.py < GRID_TOP && tp.px > BOT_W - 110) {
+				obs_settings();  // « OBS connecté » en haut à droite : changer les réglages
 			} else if (ui_mode == MODE_DECK) {
 				if (down & KEY_TOUCH)
-					pressed_deck = tile_at(tp.px, tp.py);
-				else if (pressed_deck >= 0 && tile_at(tp.px, tp.py) != pressed_deck)
+					pressed_deck = deck_tile_at(tp.px, tp.py);
+				else if (pressed_deck >= 0 && deck_tile_at(tp.px, tp.py) != pressed_deck)
 					pressed_deck = -1;
 			} else if (cat.count > 0 && !mod.open) {
 				if (down & KEY_TOUCH)
@@ -953,7 +997,7 @@ int main(void)
 			}
 		}
 		if ((up & KEY_TOUCH) && pressed_deck >= 0) {
-			if (ui_mode == MODE_DECK && tile_at(last_x, last_y) == pressed_deck)
+			if (ui_mode == MODE_DECK && deck_tile_at(last_x, last_y) == pressed_deck)
 				on_deck_tile(pressed_deck);
 			pressed_deck = -1;
 		}

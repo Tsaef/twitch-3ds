@@ -4,3 +4,4 @@ build/
 *.elf
 *.smdh
 data/cacert.pem
+*.whl

@@ -363,36 +363,70 @@ static void process_frames(void)
 
 // --- Connexion ------------------------------------------------------------------------------
 
+// La connexion TCP se fait dans un fil à part, en mode bloquant : la connexion
+// non bloquante (connect + poll) n'est pas fiable avec la pile réseau de la 3DS.
+static Thread conn_thread;
+static volatile int conn_done = 0;   // 0 en cours, 1 réussi, -1 échec
+static volatile int conn_fd = -1, conn_errno = 0;
+static struct sockaddr_in conn_addr;
+
+static void connect_thread(void *unused)
+{
+	(void)unused;
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		conn_errno = errno;
+		conn_done = -1;
+		return;
+	}
+	if (connect(fd, (struct sockaddr *)&conn_addr, sizeof conn_addr) < 0) {
+		conn_errno = errno;
+		close(fd);
+		conn_done = -1;
+		return;
+	}
+	conn_fd = fd;
+	conn_done = 1;
+}
+
 static void do_connect(void)
 {
 	close_sock();
+	if (conn_thread) {
+		// Un essai précédent est encore bloqué dans connect() : on attend sa fin.
+		if (!conn_done)
+			return;
+		threadJoin(conn_thread, U64_MAX);
+		threadFree(conn_thread);
+		conn_thread = NULL;
+		if (conn_done == 1 && conn_fd >= 0)
+			close(conn_fd);
+	}
 	if (!g_config.obs_host[0]) {
 		info.state = OBS_OFF;
 		set_status("OBS : non configuré (tuile Réglages)");
 		return;
 	}
-	struct sockaddr_in addr = { 0 };
-	addr.sin_family = AF_INET;
-	addr.sin_port = htons(g_config.obs_port ? g_config.obs_port : 4455);
-	if (!inet_aton(g_config.obs_host, &addr.sin_addr)) {
+	memset(&conn_addr, 0, sizeof conn_addr);
+	conn_addr.sin_family = AF_INET;
+	conn_addr.sin_port = htons(g_config.obs_port ? g_config.obs_port : 4455);
+	if (!inet_aton(g_config.obs_host, &conn_addr.sin_addr)) {
 		struct hostent *he = gethostbyname(g_config.obs_host);
 		if (!he || !he->h_addr_list[0]) {
 			schedule_retry("adresse introuvable");
 			return;
 		}
-		memcpy(&addr.sin_addr, he->h_addr_list[0], sizeof addr.sin_addr);
+		memcpy(&conn_addr.sin_addr, he->h_addr_list[0], sizeof conn_addr.sin_addr);
 	}
-	sock = socket(AF_INET, SOCK_STREAM, 0);
-	if (sock < 0) {
-		schedule_retry("erreur socket");
-		return;
-	}
-	fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
-	fprintf(stderr, "[obs] connexion a %s:%d\n", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
-	if (connect(sock, (struct sockaddr *)&addr, sizeof addr) < 0 && errno != EINPROGRESS) {
-		fprintf(stderr, "[obs] connect : errno %d (%s)\n", errno, strerror(errno));
-		schedule_retry(errno == ECONNREFUSED ? "connexion refusée (serveur WebSocket actif ?)"
-		                                     : "connexion impossible");
+	fprintf(stderr, "[obs] connexion a %s:%d\n", inet_ntoa(conn_addr.sin_addr), ntohs(conn_addr.sin_port));
+	conn_done = 0;
+	conn_fd = -1;
+	conn_errno = 0;
+	s32 prio = 0x30;
+	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+	conn_thread = threadCreate(connect_thread, NULL, 16 * 1024, prio + 1, -2, false);
+	if (!conn_thread) {
+		schedule_retry("fil de connexion");
 		return;
 	}
 	info.state = OBS_CONNECTING;
@@ -440,26 +474,30 @@ void obs_poll(void)
 	u64 now = osGetTime();
 	if (info.state == OBS_WAIT_RETRY && now >= retry_at)
 		do_connect();
-	if (sock < 0)
-		return;
 	if (info.state == OBS_CONNECTING) {
-		struct pollfd pfd = { sock, POLLOUT, 0 };
-		if (poll(&pfd, 1, 0) > 0) {
-			int err = 0;
-			socklen_t len = sizeof err;
-			int gr = getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len);
-			fprintf(stderr, "[obs] socket prete : revents=%x getsockopt=%d err=%d\n", pfd.revents, gr, err);
-			if (err || (pfd.revents & (POLLERR | POLLHUP))) {
-				schedule_retry(err == ECONNREFUSED ? "connexion refusée (serveur WebSocket actif ?)"
-				                                   : "OBS injoignable (pare-feu du PC ?)");
-				return;
-			}
-			send_upgrade();
-		} else if (now - connect_started > 5000) {
-			schedule_retry("pas de réponse (IP ou pare-feu du PC ?)");
+		if (conn_done == 0) {
+			if (now - connect_started > 8000 && now - connect_started < 8100)
+				set_status("OBS ne répond pas (IP, pare-feu du PC ?)");
+			return;
 		}
+		threadJoin(conn_thread, U64_MAX);
+		threadFree(conn_thread);
+		conn_thread = NULL;
+		if (conn_done < 0) {
+			fprintf(stderr, "[obs] connect : errno %d (%s)\n", conn_errno, strerror(conn_errno));
+			schedule_retry(conn_errno == ECONNREFUSED ? "connexion refusée (serveur WebSocket actif ?)"
+			                                          : "OBS injoignable (IP, pare-feu du PC ?)");
+			return;
+		}
+		sock = conn_fd;
+		conn_fd = -1;
+		fprintf(stderr, "[obs] connecte, demande WebSocket\n");
+		fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
+		send_upgrade();
 		return;
 	}
+	if (sock < 0)
+		return;
 	for (;;) {
 		if (rx_len >= RX_MAX) {
 			schedule_retry("message trop long");

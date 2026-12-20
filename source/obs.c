@@ -41,6 +41,7 @@ static void set_status(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(info.status, sizeof info.status, fmt, ap);
 	va_end(ap);
+	fprintf(stderr, "[obs] %s\n", info.status);  // journal (tools/3ds-test.py)
 }
 
 static void close_sock(void)
@@ -387,8 +388,11 @@ static void do_connect(void)
 		return;
 	}
 	fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
+	fprintf(stderr, "[obs] connexion a %s:%d\n", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
 	if (connect(sock, (struct sockaddr *)&addr, sizeof addr) < 0 && errno != EINPROGRESS) {
-		schedule_retry("connexion refusée");
+		fprintf(stderr, "[obs] connect : errno %d (%s)\n", errno, strerror(errno));
+		schedule_retry(errno == ECONNREFUSED ? "connexion refusée (serveur WebSocket actif ?)"
+		                                     : "connexion impossible");
 		return;
 	}
 	info.state = OBS_CONNECTING;
@@ -443,14 +447,16 @@ void obs_poll(void)
 		if (poll(&pfd, 1, 0) > 0) {
 			int err = 0;
 			socklen_t len = sizeof err;
-			getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len);
+			int gr = getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len);
+			fprintf(stderr, "[obs] socket prete : revents=%x getsockopt=%d err=%d\n", pfd.revents, gr, err);
 			if (err || (pfd.revents & (POLLERR | POLLHUP))) {
-				schedule_retry("OBS injoignable");
+				schedule_retry(err == ECONNREFUSED ? "connexion refusée (serveur WebSocket actif ?)"
+				                                   : "OBS injoignable (pare-feu du PC ?)");
 				return;
 			}
 			send_upgrade();
 		} else if (now - connect_started > 5000) {
-			schedule_retry("OBS injoignable");
+			schedule_retry("pas de réponse (IP ou pare-feu du PC ?)");
 		}
 		return;
 	}
@@ -467,6 +473,7 @@ void obs_poll(void)
 				char *end = strstr((char *)rx, "\r\n\r\n");
 				if (!end)
 					continue;
+				fprintf(stderr, "[obs] reponse HTTP : %.60s\n", (char *)rx);
 				if (strncmp((char *)rx, "HTTP/1.1 101", 12)) {
 					schedule_retry("pas un serveur obs-websocket");
 					return;

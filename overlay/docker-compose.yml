@@ -1,0 +1,12 @@
+# Serveur d'overlays de stream (tsaef.fr)
+#   docker compose up -d --build
+#   docker compose logs -f overlay   <- code de connexion Twitch au premier lancement
+services:
+  overlay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"   # seulement en local : le reverse proxy HTTPS est devant
+    volumes:
+      - ./data:/data            # jetons Twitch (ne pas partager)
+      - ./public:/app/public    # tes overlays, images, pages HTML

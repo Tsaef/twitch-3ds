@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Compteur de followers</title>
+<!--
+  Overlay OBS (Source navigateur, fond transparent).
+  Paramètres d'URL (tous facultatifs) :
+    label=Followers   texte devant le nombre
+    goal=50           objectif : affiche « 20 / 50 » et une barre de progression
+    color=ffffff      couleur du texte (hexadécimal, sans #)
+    accent=9147ff     couleur de la barre et de l'animation
+    size=42           taille du texte en pixels
+    align=left        left, center ou right
+  Exemple : followers.html?label=Followers&goal=50&size=40
+-->
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body {
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    color: var(--color); font-size: var(--size); font-weight: 800;
+    padding: 8px 12px; text-align: var(--align);
+    text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+  }
+  .row { display: inline-flex; align-items: baseline; gap: .35em; }
+  .label { font-weight: 600; opacity: .9; }
+  .count { display: inline-block; font-variant-numeric: tabular-nums; transition: transform .25s, color .25s; }
+  .count.bump { transform: scale(1.35); color: var(--accent); }
+  .goal { opacity: .75; font-weight: 600; }
+  .bar { height: calc(var(--size) * .22); width: 100%; margin-top: .15em; border-radius: 999px;
+         background: rgba(255, 255, 255, .2); overflow: hidden; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); }
+  .bar > div { height: 100%; width: 0; background: var(--accent); border-radius: inherit; transition: width .6s; }
+  .wrap { display: inline-block; min-width: 6em; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row">
+    <span class="label" id="label"></span>
+    <span class="count" id="count">…</span>
+    <span class="goal hidden" id="goal"></span>
+  </div>
+  <div class="bar hidden" id="bar"><div id="fill"></div></div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const css = document.body.style;
+  css.setProperty("--color", "#" + (q.get("color") || "ffffff"));
+  css.setProperty("--accent", "#" + (q.get("accent") || "9147ff"));
+  css.setProperty("--size", (parseInt(q.get("size")) || 42) + "px");
+  css.setProperty("--align", q.get("align") || "left");
+  document.getElementById("label").textContent = q.has("label") ? q.get("label") : "Followers";
+  const goal = parseInt(q.get("goal")) || 0;
+  const countEl = document.getElementById("count");
+  if (goal) {
+    document.getElementById("goal").classList.remove("hidden");
+    document.getElementById("bar").classList.remove("hidden");
+  }
+
+  let current = null;
+  function show(n) {
+    if (n == null) return;
+    if (current !== null && n !== current) {
+      countEl.classList.add("bump");
+      setTimeout(() => countEl.classList.remove("bump"), 400);
+    }
+    current = n;
+    countEl.textContent = n.toLocaleString("fr-FR");
+    if (goal) {
+      document.getElementById("goal").textContent = "/ " + goal.toLocaleString("fr-FR");
+      document.getElementById("fill").style.width = Math.min(100, n / goal * 100) + "%";
+    }
+  }
+
+  // Mises à jour en direct ; EventSource se reconnecte tout seul si le serveur redémarre.
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => show(JSON.parse(e.data).state.followers);
+  // Filet de sécurité si le flux est coupé par un proxy
+  setInterval(() => {
+    if (es.readyState !== EventSource.OPEN)
+      fetch("/api/state").then(r => r.json()).then(s => show(s.followers)).catch(() => {});
+  }, 30000);
+</script>
+</body>
+</html>

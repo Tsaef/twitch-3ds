@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Overlays de stream</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0e0e10; color: #efeff1; max-width: 760px;
+         margin: 40px auto; padding: 0 20px; line-height: 1.5; }
+  a { color: #bf94ff; }
+  code { background: #1f1f23; padding: 2px 6px; border-radius: 4px; }
+  .card { background: #18181b; border-radius: 10px; padding: 14px 18px; margin: 14px 0; }
+  #state { color: #adadb8; }
+</style>
+</head>
+<body>
+<h1>Overlays de stream</h1>
+<p id="state">Chargement…</p>
+<p>Dans OBS : <em>Sources &gt; + &gt; Navigateur</em>, colle l'adresse de l'overlay, et laisse
+le fond transparent (CSS personnalisé par défaut).</p>
+
+<div class="card">
+  <h3>Compteur de followers</h3>
+  <p><a href="followers.html">followers.html</a> — options :
+  <code>?label=Followers&amp;goal=50&amp;size=42&amp;color=ffffff&amp;accent=9147ff&amp;align=left</code></p>
+</div>
+<div class="card">
+  <h3>Alerte nouveau follower</h3>
+  <p><a href="follow-alert.html?test=1">follow-alert.html</a> — options :
+  <code>?text=Merci pour le follow !&amp;seconds=6&amp;accent=9147ff</code> (<code>test=1</code> pour un essai)</p>
+</div>
+<div class="card">
+  <h3>Tes autres fichiers</h3>
+  <p>Tout ce que tu déposes dans le dossier <code>public/</code> du serveur est servi ici
+  (images, pages HTML…).</p>
+</div>
+<script>
+  fetch("/api/state").then(r => r.json()).then(s => {
+    document.getElementById("state").textContent = s.login
+      ? `Chaîne ${s.login} : ${s.followers} followers (dernier : ${s.latest_follower || "?"})`
+      : "Pas encore connecté à Twitch (voir le journal du serveur).";
+  });
+</script>
+</body>
+</html>

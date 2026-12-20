@@ -8,6 +8,12 @@ Gestionnaire de stream Twitch pour (New) Nintendo 3DS :
   mobile Twitch (infos du stream, modes du chat, sondage, raid, mode bouclier,
   marqueur, clip, pub).
 
+## Overlays de stream
+
+Le dossier [`overlay/`](overlay/) contient un petit serveur à installer sur un
+VPS (Docker) : compteur de followers exact (API Twitch, temps réel), alerte
+nouveau follower, et hébergement des autres ressources du stream pour OBS.
+
 ## Mode Deck (OBS)
 
 L'onglet **DECK** de l'écran du bas (ou la touche L) transforme la 3DS en

@@ -1,0 +1,6 @@
+# Avec Caddy (HTTPS automatique) : à ajouter dans /etc/caddy/Caddyfile
+stream.tsaef.fr {
+    reverse_proxy 127.0.0.1:8787 {
+        flush_interval -1   # Server-Sent Events en direct
+    }
+}

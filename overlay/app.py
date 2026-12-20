@@ -320,4 +320,6 @@ def make_app():
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    web.run_app(make_app(), host=HOST, port=PORT)
+    # Pas de journal des requêtes : les robots qui scannent tout nouveau
+    # sous-domaine le noieraient. On garde les messages utiles (connexion, follows).
+    web.run_app(make_app(), host=HOST, port=PORT, access_log=None, print=None)

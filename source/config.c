@@ -51,6 +51,10 @@ void config_load(void)
 			g_config.obs_port = atoi(val);
 		else if (!strcmp(key, "obs_password"))
 			snprintf(g_config.obs_password, sizeof g_config.obs_password, "%s", val);
+		else if (!strcmp(key, "overlay_url"))
+			snprintf(g_config.overlay_url, sizeof g_config.overlay_url, "%s", val);
+		else if (!strcmp(key, "overlay_password"))
+			snprintf(g_config.overlay_password, sizeof g_config.overlay_password, "%s", val);
 		else if (!strcmp(key, "scopes_v"))
 			g_config.scopes_v = atoi(val);
 		else if (!strcmp(key, "login"))
@@ -73,6 +77,7 @@ bool config_save(void)
 	        g_config.scopes_v);
 	fprintf(f, "obs_host=%s\nobs_port=%d\nobs_password=%s\n", g_config.obs_host,
 	        g_config.obs_port ? g_config.obs_port : 4455, g_config.obs_password);
+	fprintf(f, "overlay_url=%s\noverlay_password=%s\n", g_config.overlay_url, g_config.overlay_password);
 	fclose(f);
 	return true;
 }

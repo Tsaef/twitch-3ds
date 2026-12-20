@@ -13,6 +13,8 @@ typedef struct {
 	char obs_host[64];       // OBS (mode Deck) : adresse IP du PC, port, mot de passe
 	int obs_port;
 	char obs_password[128];
+	char overlay_url[96];      // serveur d'overlays (vide = https://stream.tsaef.fr)
+	char overlay_password[96]; // mot de passe de /admin sur ce serveur
 } Config;
 
 extern Config g_config;

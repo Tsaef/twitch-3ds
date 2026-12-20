@@ -27,6 +27,7 @@
 #include "config.h"
 #include "irc.h"
 #include "obs.h"
+#include "overlay.h"
 #include "twitch.h"
 
 #define SOC_BUFFER_SIZE 0x100000
@@ -46,6 +47,7 @@
 #define COL_LIVE      RGBA(0xEB, 0x04, 0x00, 0xFF)
 #define COL_GREEN     RGBA(0x00, 0xA8, 0x4A, 0xFF)
 #define COL_SCENE     RGBA(0x2E, 0x2E, 0x38, 0xFF)
+#define COL_TEAL      RGBA(0x00, 0x80, 0x80, 0xFF)
 
 static C2D_TextBuf textbuf;
 // Profondeur du texte : citro2d trie par profondeur, le texte d'un bandeau doit
@@ -420,7 +422,8 @@ static void on_cat_row(int i)
 // --- Mode Deck : télécommande d'OBS ----------------------------------------------------
 
 
-enum { DK_SETTINGS, DK_LIVE, DK_REC, DK_MIC, DK_DESKTOP, DK_SCENE, DK_NEXT_PAGE };
+enum { DK_SETTINGS, DK_LIVE, DK_REC, DK_MIC, DK_DESKTOP, DK_SCENE, DK_NEXT_PAGE,
+       DK_OV_SPAM, DK_OV_VIDEO, DK_OV_FOLLOW, DK_OV_SETTINGS };
 typedef struct {
 	char label[80];
 	u32 color;
@@ -429,15 +432,18 @@ typedef struct {
 	int x, y, w, h;   // position sur l'écran du bas
 } DeckTile;
 
-// Disposition : les scènes en haut (3 x 3), séparées des contrôles (barre du
-// bas). « Live » est dans le coin en bas à droite, loin des onglets.
+// Disposition : les scènes en haut (3 x 3), puis la rangée des overlays
+// (stream.tsaef.fr), séparées des contrôles (barre du bas). « Live » est dans
+// le coin en bas à droite, loin des onglets.
 #define DECK_SLOTS 16
 #define SCENE_TOP 36
 #define SCENE_COLS 3
 #define SCENE_ROWS 3
 #define SCENE_GAP 4
 #define SCENE_W ((BOT_W - SCENE_GAP * (SCENE_COLS + 1)) / SCENE_COLS)
-#define SCENE_H 40
+#define SCENE_H 34
+#define OV_TOP 151
+#define OV_H 24
 #define BAR_TOP 186
 #define BAR_H (BOT_H - BAR_TOP - 4)
 #define BAR_GAP 4
@@ -490,9 +496,27 @@ static int build_deck(DeckTile *t)
 		    SCENE_TOP + (k / SCENE_COLS) * (SCENE_H + SCENE_GAP), SCENE_W, SCENE_H);
 	}
 
-	// Barre de contrôles : micro, son du PC, enregistrement, live.
+	// Rangée des overlays : vidéos aléatoires, vidéo tout de suite, test du follow.
 	const int bw = (BOT_W - BAR_GAP * 5) / 4;
 	int x = BAR_GAP;
+	OverlayState ovs = overlay_state();
+	if (ovs == OV_OFF) {
+		put(t, &n, "Overlays stream.tsaef.fr : à configurer", COL_TEAL, DK_OV_SETTINGS, 0, false, x, OV_TOP,
+		    BOT_W - 2 * BAR_GAP, OV_H);
+	} else {
+		bool ok = ovs == OV_OK, on = overlay_spam_enabled();
+		put(t, &n, !ok ? "Hors ligne" : on ? "Vidéos ON" : "Vidéos OFF", !ok ? COL_GRAY : on ? COL_TEAL : COL_GRAY,
+		    ok ? DK_OV_SPAM : DK_OV_SETTINGS, 0, ok && on, x, OV_TOP, bw, OV_H);
+		x += bw + BAR_GAP;
+		put(t, &n, "Vidéo !", COL_TEAL, DK_OV_VIDEO, 0, false, x, OV_TOP, bw, OV_H);
+		x += bw + BAR_GAP;
+		put(t, &n, "Test follow", COL_TEAL, DK_OV_FOLLOW, 0, false, x, OV_TOP, bw, OV_H);
+		x += bw + BAR_GAP;
+		put(t, &n, "Réglages", COL_SCENE, DK_OV_SETTINGS, 0, false, x, OV_TOP, bw, OV_H);
+	}
+
+	// Barre de contrôles : micro, son du PC, enregistrement, live.
+	x = BAR_GAP;
 	if (o->has_mic)
 		put(t, &n, o->mic_muted ? "Micro\ncoupé" : "Micro", o->mic_muted ? COL_GRAY : COL_BLUE, DK_MIC, 0, false, x,
 		    BAR_TOP, bw, BAR_H);
@@ -628,6 +652,31 @@ static void obs_settings(void)
 	obs_start();
 }
 
+static void overlay_settings(void)
+{
+	char url[96], pass[96];
+	if (!ask_text("Adresse du serveur d'overlays", g_config.overlay_url[0] ? g_config.overlay_url : "https://stream.tsaef.fr",
+	              url, sizeof url, false))
+		return;
+	SwkbdState kb;
+	swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, sizeof pass - 1);
+	swkbdSetHintText(&kb, "Mot de passe de la page /admin");
+	swkbdSetPasswordMode(&kb, SWKBD_PASSWORD_HIDE_DELAY);
+	swkbdSetInitialText(&kb, g_config.overlay_password);
+	if (swkbdInputText(&kb, pass, sizeof pass) != SWKBD_BUTTON_CONFIRM)
+		return;
+	snprintf(g_config.overlay_url, sizeof g_config.overlay_url, "%s", url);
+	snprintf(g_config.overlay_password, sizeof g_config.overlay_password, "%s", pass);
+	config_save();
+	overlay_restart();
+}
+
+static void overlay_cmd(OverlayAction a)
+{
+	if (!overlay_action(a))
+		show_toast("Patiente, une commande est en cours...");
+}
+
 static void on_deck_tile(int i)
 {
 	DeckTile t[DECK_SLOTS];
@@ -663,6 +712,18 @@ static void on_deck_tile(int i)
 		break;
 	case DK_NEXT_PAGE:
 		deck_page++;
+		break;
+	case DK_OV_SPAM:
+		overlay_cmd(OVA_SPAM_TOGGLE);
+		break;
+	case DK_OV_VIDEO:
+		overlay_cmd(OVA_RANDOM_VIDEO);
+		break;
+	case DK_OV_FOLLOW:
+		overlay_cmd(OVA_TEST_FOLLOW);
+		break;
+	case DK_OV_SETTINGS:
+		overlay_settings();
 		break;
 	}
 }
@@ -914,8 +975,11 @@ int main(void)
 
 	chat_init();
 	config_load();
-	if (net_ok)
+	if (net_ok) {
 		twitch_init();
+		overlay_init();
+		overlay_restart();
+	}
 	if (!g_config.channel[0] && !g_config.access_token[0])
 		ask_channel();
 	if (net_ok && g_config.obs_host[0])
@@ -1035,6 +1099,8 @@ int main(void)
 		char msg[160];
 		if (twitch_take_message(msg, sizeof msg))
 			show_toast(msg);
+		if (overlay_take_message(msg, sizeof msg))
+			show_toast(msg);
 		int nc = twitch_take_categories(cat.ids, cat.names, CAT_MAX);
 		if (nc > 0) {
 			cat.count = nc;
@@ -1066,6 +1132,7 @@ int main(void)
 	obs_stop();
 	if (net_ok) {
 		twitch_exit();
+		overlay_exit();
 		socExit();
 	}
 	C2D_TextBufDelete(textbuf);

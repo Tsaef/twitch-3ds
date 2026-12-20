@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Panneau de config - stream.tsaef.fr</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: #008080;
+    font-family: 'MS Sans Serif', Tahoma, Arial, sans-serif; font-size: 14px; color: #000;
+  }
+  .win {
+    background: #c0c0c0; border: 2px solid; border-color: #fff #000 #000 #fff;
+    box-shadow: 2px 2px 0 rgba(0,0,0,.5); max-width: 900px; margin: 0 auto 16px;
+  }
+  .title-bar {
+    background: #000080; color: #fff; padding: 3px 6px; font-weight: bold;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .content { padding: 12px; }
+  fieldset { border: 2px groove #fff; margin: 0 0 10px; padding: 8px 10px; }
+  legend { font-weight: bold; }
+  label { display: inline-flex; align-items: center; gap: 6px; margin: 4px 12px 4px 0; }
+  button, .btn {
+    background: #c0c0c0; border: 2px solid; border-color: #fff #000 #000 #fff;
+    padding: 4px 10px; font: inherit; cursor: pointer; color: #000;
+  }
+  button:active { border-color: #000 #fff #fff #000; }
+  button.danger { color: #800000; }
+  input[type=text], input[type=number], select {
+    font: inherit; background: #fff; border: 2px solid; border-color: #808080 #fff #fff #808080; padding: 2px 4px;
+  }
+  input[type=number] { width: 80px; }
+  input[type=range] { width: 160px; }
+  table { width: 100%; border-collapse: collapse; background: #fff;
+          border: 2px solid; border-color: #808080 #fff #fff #808080; }
+  th, td { padding: 3px 6px; text-align: left; border-bottom: 1px solid #ddd; vertical-align: middle; }
+  th { background: #c0c0c0; position: sticky; top: 0; }
+  td input[type=text] { width: 100%; }
+  .scroll { max-height: 480px; overflow: auto; }
+  .muted { color: #555; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  #status {
+    position: fixed; bottom: 12px; right: 12px; background: #ffffe1; border: 1px solid #000;
+    padding: 6px 10px; display: none;
+  }
+  .file { font-family: 'Courier New', monospace; font-size: 12px; }
+  progress { width: 200px; }
+</style>
+</head>
+<body>
+
+<div class="win">
+  <div class="title-bar"><span>Panneau de config - stream.tsaef.fr</span><span id="who"></span></div>
+  <div class="content">
+    <p class="muted">Les changements sont enregistrés tout de suite et appliqués en direct aux overlays ouverts dans OBS.</p>
+
+    <fieldset>
+      <legend>Alerte de follow (follow-popup.html)</legend>
+      <div class="row">
+        <label>Son <select id="f-sound"></select></label>
+        <label>Volume <input type="range" id="f-volume" min="0" max="1" step="0.05"> <span id="f-volume-v"></span></label>
+        <button id="f-play">&#9654; Écouter</button>
+      </div>
+      <div class="row">
+        <label>Image <select id="f-image"></select></label>
+        <label>Durée (s) <input type="number" id="f-seconds" min="2" max="60" step="1"></label>
+      </div>
+      <div class="row">
+        <label class="btn">Envoyer un son… <input type="file" id="up-sound" accept="audio/*" hidden></label>
+        <label class="btn">Envoyer une image… <input type="file" id="up-image" accept="image/*" hidden></label>
+        <button id="f-test">Tester l'alerte sur le stream</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Vidéos aléatoires (random-video.html)</legend>
+      <div class="row">
+        <label><input type="checkbox" id="s-enabled"> Activées</label>
+        <label>Entre <input type="number" id="s-min" min="0.1" step="0.5"> et <input type="number" id="s-max" min="0.1" step="0.5"> minutes</label>
+      </div>
+      <div class="row">
+        <label>Volume <input type="range" id="s-volume" min="0" max="1" step="0.05"> <span id="s-volume-v"></span></label>
+        <label>Taille de
+          <input type="number" id="s-size-min" min="100" step="50"> à
+          <input type="number" id="s-size-max" min="100" step="50"> px</label>
+      </div>
+      <div class="row">
+        <label class="btn">Envoyer des vidéos… <input type="file" id="up-video" accept="video/*" multiple hidden></label>
+        <button id="v-random">Lancer une vidéo au hasard</button>
+        <progress id="progress" max="1" value="0" hidden></progress> <span id="progress-t" class="muted"></span>
+      </div>
+      <p class="muted" id="v-count"></p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Active</th><th>Titre de la fenêtre</th><th>Fichier</th><th></th></tr></thead>
+          <tbody id="v-list"></tbody>
+        </table>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Adresses à mettre dans OBS (Source navigateur)</legend>
+      <div class="file">
+        https://stream.tsaef.fr/follower-goal.html?goal=50<br>
+        https://stream.tsaef.fr/follow-popup.html<br>
+        https://stream.tsaef.fr/random-video.html <span class="muted">(1920×1080)</span>
+      </div>
+    </fieldset>
+  </div>
+</div>
+
+<div id="status"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let S = null, media = null, saveTimer = null;
+
+function status(t, ms = 2000) {
+  const el = $('status'); el.textContent = t; el.style.display = 'block';
+  clearTimeout(el.t); if (ms) el.t = setTimeout(() => el.style.display = 'none', ms);
+}
+
+async function api(path, body) {
+  const r = await fetch('/api/admin' + path, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await api('/settings', S); status('Enregistré'); }
+    catch (e) { status('Erreur : ' + e.message, 5000); }
+  }, 400);
+}
+
+function fillSelect(sel, items, value, allowNone) {
+  sel.innerHTML = '';
+  if (allowNone) sel.add(new Option('(aucun)', ''));
+  for (const m of items) sel.add(new Option(m.path, m.path));
+  if (value && !items.some(m => m.path === value)) sel.add(new Option(value + ' (introuvable)', value));
+  sel.value = value || '';
+}
+
+function mb(n) { return (n / 1048576).toFixed(1) + ' Mo'; }
+
+function render() {
+  const f = S.follow, s = S.spam;
+  fillSelect($('f-sound'), media.sound, f.sound, true);
+  fillSelect($('f-image'), media.image, f.image, true);
+  $('f-volume').value = f.volume; $('f-volume-v').textContent = Math.round(f.volume * 100) + '%';
+  $('f-seconds').value = f.seconds;
+
+  $('s-enabled').checked = s.enabled;
+  $('s-min').value = s.min_minutes; $('s-max').value = s.max_minutes;
+  $('s-volume').value = s.volume; $('s-volume-v').textContent = Math.round(s.volume * 100) + '%';
+  $('s-size-min').value = s.size_min; $('s-size-max').value = s.size_max;
+
+  const tb = $('v-list'); tb.innerHTML = '';
+  let active = 0;
+  for (const v of media.video) {
+    const meta = s.videos[v.path] || (s.videos[v.path] = { title: '', enabled: true });
+    if (meta.enabled) active++;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><input type="checkbox"></td><td><input type="text"></td>
+      <td class="file"></td><td style="white-space:nowrap"><button title="Lancer sur le stream">&#9654;</button>
+      <button class="danger" title="Supprimer">&#10005;</button></td>`;
+    const [cb, title] = tr.querySelectorAll('input');
+    cb.checked = meta.enabled;
+    title.value = meta.title; title.placeholder = v.path.replace(/^videos\//, '').replace(/\.[^.]+$/, '');
+    tr.querySelector('.file').textContent = v.path.replace(/^videos\//, '') + ' · ' + mb(v.size);
+    cb.onchange = () => { meta.enabled = cb.checked; save(); render(); };
+    title.oninput = () => { meta.title = title.value; save(); };
+    const [play, del] = tr.querySelectorAll('button');
+    play.onclick = () => api('/trigger', { type: 'video', file: v.path }).then(() => status('Vidéo lancée'));
+    del.onclick = async () => {
+      if (!confirm('Supprimer ' + v.path + ' du serveur ?')) return;
+      await api('/delete', { kind: 'video', path: v.path }); await load(); status('Supprimée');
+    };
+    tb.appendChild(tr);
+  }
+  $('v-count').textContent = `${media.video.length} vidéos, ${active} actives`;
+}
+
+async function load() {
+  const d = await api('');
+  S = d.settings; media = d.media;
+  $('who').textContent = d.state.login ? d.state.login + ' · ' + d.state.followers + ' followers' : '';
+  render();
+}
+
+function upload(kind, files) {
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const f of files) fd.append('file', f, f.name);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/admin/upload?kind=' + kind);
+  $('progress').hidden = false;
+  xhr.upload.onprogress = (e) => {
+    $('progress').value = e.loaded / e.total;
+    $('progress-t').textContent = mb(e.loaded) + ' / ' + mb(e.total);
+  };
+  xhr.onload = async () => {
+    $('progress').hidden = true; $('progress-t').textContent = '';
+    if (xhr.status !== 200) return status('Erreur : ' + xhr.responseText, 5000);
+    const saved = JSON.parse(xhr.responseText).saved;
+    await load();
+    if (kind === 'sound' && saved[0]) { S.follow.sound = saved[0]; save(); render(); }
+    if (kind === 'image' && saved[0]) { S.follow.image = saved[0]; save(); render(); }
+    status('Envoyé : ' + saved.join(', '));
+  };
+  xhr.onerror = () => { $('progress').hidden = true; status('Envoi interrompu', 5000); };
+  xhr.send(fd);
+}
+
+$('f-sound').onchange = (e) => { S.follow.sound = e.target.value; save(); };
+$('f-image').onchange = (e) => { S.follow.image = e.target.value; save(); };
+$('f-volume').oninput = (e) => { S.follow.volume = +e.target.value; $('f-volume-v').textContent = Math.round(S.follow.volume * 100) + '%'; save(); };
+$('f-seconds').onchange = (e) => { S.follow.seconds = +e.target.value || 8; save(); };
+$('f-play').onclick = () => {
+  if (!S.follow.sound) return;
+  const a = new Audio('/' + S.follow.sound); a.volume = S.follow.volume; a.play();
+};
+$('f-test').onclick = () => api('/trigger', { type: 'follow' }).then(() => status('Alerte envoyée'));
+
+$('s-enabled').onchange = (e) => { S.spam.enabled = e.target.checked; save(); };
+$('s-min').onchange = (e) => { S.spam.min_minutes = +e.target.value || 0.2; save(); };
+$('s-max').onchange = (e) => { S.spam.max_minutes = +e.target.value || 15; save(); };
+$('s-volume').oninput = (e) => { S.spam.volume = +e.target.value; $('s-volume-v').textContent = Math.round(S.spam.volume * 100) + '%'; save(); };
+$('s-size-min').onchange = (e) => { S.spam.size_min = +e.target.value || 300; save(); };
+$('s-size-max').onchange = (e) => { S.spam.size_max = +e.target.value || 600; save(); };
+$('v-random').onclick = () => api('/trigger', { type: 'video' }).then(() => status('Vidéo lancée'));
+
+$('up-sound').onchange = (e) => upload('sound', e.target.files);
+$('up-image').onchange = (e) => upload('image', e.target.files);
+$('up-video').onchange = (e) => upload('video', e.target.files);
+
+load().catch(e => status('Erreur : ' + e.message, 0));
+</script>
+</body>
+</html>

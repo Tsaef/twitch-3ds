@@ -359,12 +359,13 @@
     <script>
         // Version stream.tsaef.fr : la fenêtre s'ouvre à chaque nouveau follow
         // (EventSub Twitch via le serveur). Options dans l'adresse :
-        //   ?img=herve-follow.gif  ?sound=follow.ogg  ?volume=0.8  ?seconds=8
+        // Son, volume, image et durée se règlent sur https://stream.tsaef.fr/admin
+        // (appliqués en direct). Options dans l'adresse, prioritaires :
+        //   ?img=...  ?sound=... (none = muet)  ?volume=0.8  ?seconds=8
         //   ?text=...  (message sous le nom)  ?test=1  (fausse alerte au chargement)
         const q = new URLSearchParams(location.search);
-        const IMG = q.get('img') || 'herve-follow.gif';
-        const SOUND = q.get('sound') || 'follow.ogg';
-        const SECONDS = parseFloat(q.get('seconds')) || 8;
+        let cfg = { image: 'herve-follow.gif', sound: 'follow.ogg', volume: 0.8, seconds: 8 };
+        const opt = (k, param) => q.has(param) ? q.get(param) : cfg[k];
         const wrap = document.getElementById('wrap');
         const box = document.getElementById('alert-box');
         const queue = [];
@@ -377,27 +378,32 @@
             document.getElementById('alert-name').textContent = name;
             document.getElementById('alert-user-message').textContent = q.get('text') || '';
             // L'image est rechargée pour que le GIF reparte du début
-            document.getElementById('alert-img').src = IMG + '?t=' + Date.now();
+            document.getElementById('alert-img').src = opt('image', 'img') + '?t=' + Date.now();
             box.classList.remove('hidden');
             box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
             wrap.style.visibility = 'visible';
-            if (SOUND !== 'none') {
-                const a = new Audio(SOUND);
-                a.volume = Math.min(1, parseFloat(q.get('volume')) || 0.8);
+            const sound = opt('sound', 'sound');
+            if (sound && sound !== 'none') {
+                const a = new Audio(sound);
+                a.volume = Math.min(1, Math.max(0, parseFloat(opt('volume', 'volume'))));
                 a.play().catch(() => {});
             }
             setTimeout(() => {
                 box.classList.add('hidden');
                 setTimeout(() => { wrap.style.visibility = 'hidden'; busy = false; next(); }, 700);
-            }, SECONDS * 1000);
+            }, (parseFloat(opt('seconds', 'seconds')) || 8) * 1000);
         }
 
         const es = new EventSource('/api/events');
         es.onmessage = (e) => {
             const m = JSON.parse(e.data);
+            if (m.settings) {
+                cfg = m.settings.follow;
+                // Alerte de test une fois les réglages reçus
+                if (q.get('test') && !window.tested) { window.tested = true; queue.push('Test_follower'); next(); }
+            }
             if (m.event && m.event.type === 'follow') { queue.push(m.event.user); next(); }
         };
-        if (q.get('test')) { queue.push('Test_follower'); next(); }
     </script>
 </body>
 </html>

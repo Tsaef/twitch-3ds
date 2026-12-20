@@ -52,3 +52,5 @@ bool twitch_take_message(char *out, int outsz);
 bool twitch_take_just_logged_in(void);
 // Résultats d'une recherche de catégorie (une fois) : nombre de résultats (0 = rien de neuf).
 int twitch_take_categories(char ids[][32], char names[][96], int max);
+// Live en cours sur Twitch (compte connecté) et nombre de spectateurs.
+bool twitch_stream(int *viewers);

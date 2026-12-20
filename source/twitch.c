@@ -33,6 +33,8 @@ static u64 device_expires = 0, device_next_poll = 0;
 static int device_interval = 5;
 static ChatModes modes;
 static u64 modes_next_refresh = 0;
+static bool stream_live = false;  // état du live d'après l'API (rafraîchi toutes les 30 s)
+static long stream_viewers = 0;
 static char message[160];
 static bool just_logged_in = false;
 
@@ -254,6 +256,19 @@ static void refresh_modes(void)
 	modes = m;
 	LightLock_Unlock(&lock);
 	modes_next_refresh = osGetTime() + 30000;
+
+	// Live en cours et nombre de spectateurs (data vide quand on n'est pas en live)
+	snprintf(path, sizeof path, "/streams?user_id=%s", g_config.user_id);
+	helix("GET", path, NULL, &r);
+	if (r.status == 200) {
+		long v = 0;
+		bool live = json_int(r.body, "viewer_count", &v);
+		LightLock_Lock(&lock);
+		stream_live = live;
+		stream_viewers = v;
+		LightLock_Unlock(&lock);
+	}
+	http_free(&r);
 }
 
 // --- Actions ------------------------------------------------------------------------------
@@ -622,4 +637,14 @@ int twitch_take_categories(char ids[][32], char names[][96], int max)
 	}
 	LightLock_Unlock(&lock);
 	return n;
+}
+
+bool twitch_stream(int *viewers)
+{
+	LightLock_Lock(&lock);
+	bool live = state == TW_LOGGED_IN && stream_live;
+	if (viewers)
+		*viewers = (int)stream_viewers;
+	LightLock_Unlock(&lock);
+	return live;
 }

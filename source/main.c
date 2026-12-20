@@ -143,24 +143,35 @@ static void draw_top(void)
 	u32 dot = irc_state() == IRC_JOINED ? C2D_Color32(0x00, 0xC8, 0x53, 0xFF) : COL_GRAY;
 	C2D_DrawCircleSolid(10, HEADER_H / 2, 0.5f, 4, dot);
 	draw_text(irc_status_text(), 20, 3, 0.5f, COL_TEXT);
-	// État d'OBS (mode Deck) : en direct / enregistrement
+	// En haut à droite : spectateurs, « EN DIRECT » (OBS ou API Twitch), « REC » (OBS)
 	const ObsInfo *o = obs_info();
-	if (o->state == OBS_READY) {
-		float x = TOP_W - 6;
-		if (o->recording) {
-			x -= text_w("REC", 0.45f);
-			draw_text("REC", x, 4, 0.45f, COL_TEXT);
-			x -= 10;
-			C2D_DrawCircleSolid(x + 4, HEADER_H / 2, 0.5f, 4, COL_RED);
-			x -= 8;
-		}
-		if (o->streaming) {
-			x -= text_w("EN DIRECT", 0.45f) + 6;
-			C2D_DrawRectSolid(x - 3, 3, 0.4f, text_w("EN DIRECT", 0.45f) + 6, 14, COL_RED);
-			text_z = 0.6f;
-			draw_text("EN DIRECT", x, 4, 0.45f, COL_TEXT);
-			text_z = 0.5f;
-		}
+	bool obs_ok = o->state == OBS_READY;
+	int viewers = 0;
+	bool tw_live = twitch_stream(&viewers);
+	float x = TOP_W - 6;
+	if (obs_ok && o->recording) {
+		x -= text_w("REC", 0.45f);
+		draw_text("REC", x, 4, 0.45f, COL_TEXT);
+		x -= 10;
+		C2D_DrawCircleSolid(x + 4, HEADER_H / 2, 0.5f, 4, COL_RED);
+		x -= 8;
+	}
+	if ((obs_ok && o->streaming) || tw_live) {
+		x -= text_w("EN DIRECT", 0.45f) + 6;
+		C2D_DrawRectSolid(x - 3, 3, 0.4f, text_w("EN DIRECT", 0.45f) + 6, 14, COL_RED);
+		text_z = 0.6f;
+		draw_text("EN DIRECT", x, 4, 0.45f, COL_TEXT);
+		text_z = 0.5f;
+		x -= 8;
+	}
+	if (tw_live) {
+		char v[32];
+		snprintf(v, sizeof v, "%d spectateur%s", viewers, viewers > 1 ? "s" : "");
+		x -= text_w(v, 0.45f);
+		C2D_DrawRectSolid(x - 4, 3, 0.4f, text_w(v, 0.45f) + 8, 14, COL_HEADER);  // par-dessus un statut long
+		text_z = 0.6f;
+		draw_text(v, x, 4, 0.45f, COL_DIM);
+		text_z = 0.5f;
 	}
 
 	int n = chat_count();
